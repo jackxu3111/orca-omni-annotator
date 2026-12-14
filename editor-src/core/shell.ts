@@ -18,12 +18,25 @@ import type {
   Settings
 } from '../../shared/types'
 import type { AdapterContext, DocumentAdapter, DocumentMeta, EditorTool } from './adapter'
+import {
+  clampDockSize,
+  defaultDock,
+  DOCK_SIZE_STORAGE_KEY,
+  DOCK_STORAGE_KEY,
+  isDockPosition,
+  NARROW_BREAKPOINT,
+  parseDockSizes,
+  serializeDockSizes,
+  toggleDockPosition,
+  type DockPosition,
+  type DockSizes
+} from './dock'
 import { transfer } from './export'
 import { SendMenu, type DocumentSnapshot } from './send-menu'
 import { Sidebar } from './sidebar'
 import { styles } from './styles'
 import { watchDocument, type DocumentSource } from './sync'
-import { button, el } from './ui'
+import { button, el, icon } from './ui'
 
 type LoadedDoc = {
   info: DocumentInfo
@@ -52,6 +65,9 @@ export function mountEditorShell(options: ShellOptions) {
   let saving = Promise.resolve()
   let settings: Partial<Settings> = {}
   let currentPage = 1
+  let dock: DockPosition = defaultDock(window.innerWidth)
+  let explicitDock = false
+  let dockSizes: DockSizes = {}
 
   document.head.append(el('style', '', styles))
   const toolbar = el('div', 'toolbar')
@@ -60,6 +76,9 @@ export function mountEditorShell(options: ShellOptions) {
   const banner = el('div', 'banner')
   banner.hidden = true
   const main = el('main'), stage = el('div', 'stage')
+  const resizer = el('div', 'resizer')
+  resizer.setAttribute('role', 'separator')
+  resizer.title = '拖拽调整批注栏大小 · 双击重置'
   const loading = el('div', 'loading', options.loadingLabel || '正在加载文件…')
   const message = el('div', 'toast')
   message.hidden = true
@@ -141,7 +160,32 @@ export function mountEditorShell(options: ShellOptions) {
   function toggleSidebar(open = sidebar.node.hidden) {
     if (open) sidebar.open()
     else sidebar.node.hidden = true
+    resizer.hidden = !open
     panel.setAttribute('aria-pressed', String(open))
+    const label = open ? '隐藏批注栏' : '显示批注栏'
+    panel.title = label
+    panel.setAttribute('aria-label', label)
+  }
+
+  function applyDockSize() {
+    if (dockSizes.right !== undefined) main.style.setProperty('--panel-w', `${dockSizes.right}px`)
+    else main.style.removeProperty('--panel-w')
+    if (dockSizes.bottom !== undefined) main.style.setProperty('--panel-h', `${dockSizes.bottom}px`)
+    else main.style.removeProperty('--panel-h')
+  }
+
+  function applyDock(next: DockPosition, persist = false) {
+    dock = next
+    main.dataset.dock = next
+    resizer.setAttribute('aria-orientation', next === 'right' ? 'vertical' : 'horizontal')
+    const toggleLabel = next === 'right' ? '批注栏切换到底部' : '批注栏切换到右侧'
+    dockToggle.title = toggleLabel
+    dockToggle.setAttribute('aria-label', toggleLabel)
+    dockToggle.replaceChildren(icon(next === 'right' ? 'dockBottom' : 'dockRight'))
+    panel.replaceChildren(icon(next === 'bottom' ? 'panelBottom' : 'panel'))
+    hideSelectionPill()
+    if (persist) void orca.storage?.set(DOCK_STORAGE_KEY, next).catch(() => {})
+    requestAnimationFrame(() => sidebar.reflow())
   }
 
   function hideSelectionPill() {
@@ -290,9 +334,14 @@ export function mountEditorShell(options: ShellOptions) {
     commit(blank(), false, true)
   }, 'trash')
   clear.className = 'danger'
-  const panel = button('切换批注侧栏', () => toggleSidebar(), 'panel')
+  const panel = button('隐藏批注栏', () => toggleSidebar(), 'panel')
   panel.setAttribute('aria-pressed', 'true')
-  actions.append(findBtn, menu.save, menu.copy, clear, panel, menu.send)
+  const dockToggle = button('批注栏切换到底部', () => {
+    explicitDock = true
+    applyDock(toggleDockPosition(dock), true)
+    if (sidebar.node.hidden) toggleSidebar(true)
+  }, 'dockBottom')
+  actions.append(findBtn, menu.save, menu.copy, clear, panel, dockToggle, menu.send)
   toolbar.append(tools, controls, zoom, pageNav, engineGroup, status, actions)
 
   // --- Find Bar ---
@@ -413,8 +462,79 @@ export function mountEditorShell(options: ShellOptions) {
     button('保留旧批注叠加复核', () => { if (pending) activate(pending, true) })
   )
   stage.append(loading, selectionPill)
-  main.append(stage, sidebar.node)
+  main.append(stage, resizer, sidebar.node)
   document.body.append(toolbar, findBar, banner, main, message)
+  applyDock(dock, false)
+  applyDockSize()
+
+  let resizing: { pointer: number; start: number; size: number; axis: DockPosition } | undefined
+  resizer.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || sidebar.node.hidden) return
+    e.preventDefault()
+    hideSelectionPill()
+    const rect = sidebar.node.getBoundingClientRect()
+    resizing = {
+      pointer: e.pointerId,
+      start: dock === 'right' ? e.clientX : e.clientY,
+      size: dock === 'right' ? rect.width : rect.height,
+      axis: dock
+    }
+    resizer.setPointerCapture(e.pointerId)
+    document.body.classList.add('resizing')
+    resizer.classList.add('active')
+  })
+  resizer.addEventListener('pointermove', e => {
+    if (!resizing || e.pointerId !== resizing.pointer) return
+    const mainRect = main.getBoundingClientRect()
+    const pos = resizing.axis === 'right' ? e.clientX : e.clientY
+    const span = resizing.axis === 'right' ? mainRect.width : mainRect.height
+    const next = clampDockSize(resizing.axis, resizing.size - (pos - resizing.start), span)
+    dockSizes = { ...dockSizes, [resizing.axis]: next }
+    applyDockSize()
+  })
+  const finishResize = (e: PointerEvent) => {
+    if (!resizing || e.pointerId !== resizing.pointer) return
+    resizing = undefined
+    document.body.classList.remove('resizing')
+    resizer.classList.remove('active')
+    sidebar.reflow()
+    void orca.storage?.set(DOCK_SIZE_STORAGE_KEY, serializeDockSizes(dockSizes)).catch(() => {})
+  }
+  resizer.addEventListener('pointerup', finishResize)
+  resizer.addEventListener('pointercancel', finishResize)
+  resizer.addEventListener('lostpointercapture', finishResize)
+  resizer.addEventListener('dblclick', () => {
+    if (!(dock in dockSizes)) return
+    const nextSizes: DockSizes = { ...dockSizes }
+    delete nextSizes[dock]
+    dockSizes = nextSizes
+    applyDockSize()
+    sidebar.reflow()
+    void orca.storage?.set(DOCK_SIZE_STORAGE_KEY, serializeDockSizes(dockSizes)).catch(() => {})
+  })
+
+  const narrowQuery = window.matchMedia?.(`(max-width:${NARROW_BREAKPOINT}px)`)
+  narrowQuery?.addEventListener?.('change', e => {
+    if (!explicitDock) applyDock(e.matches ? 'bottom' : 'right', false)
+  })
+  if (orca.storage) {
+    void Promise.all([
+      orca.storage.get(DOCK_STORAGE_KEY).catch(() => null),
+      orca.storage.get(DOCK_SIZE_STORAGE_KEY).catch(() => null)
+    ]).then(([savedDock, savedSizes]) => {
+      if (!explicitDock && isDockPosition(savedDock)) {
+        explicitDock = true
+        if (savedDock !== dock) applyDock(savedDock, false)
+      }
+      const parsed = parseDockSizes(savedSizes)
+      if ((parsed.right !== undefined || parsed.bottom !== undefined) &&
+          dockSizes.right === undefined && dockSizes.bottom === undefined) {
+        dockSizes = parsed
+        applyDockSize()
+        requestAnimationFrame(() => sidebar.reflow())
+      }
+    })
+  }
   render()
 
   // Floating selection pill handling for Text mode.
@@ -455,8 +575,9 @@ export function mountEditorShell(options: ShellOptions) {
     pendingSelectionAnchor = anchor
     selectionPill.hidden = false
     const pillW = 116
-    const left = Math.max(12, Math.min(window.innerWidth - pillW - 12, rect.right - pillW / 2))
-    const top = rect.bottom + 8 + 34 < window.innerHeight ? rect.bottom + 8 : Math.max(52, rect.top - 36)
+    const stageRect = stage.getBoundingClientRect()
+    const left = Math.max(stageRect.left + 12, Math.min(stageRect.right - pillW - 12, rect.right - pillW / 2))
+    const top = rect.bottom + 8 + 34 < stageRect.bottom ? rect.bottom + 8 : Math.max(stageRect.top + 8, rect.top - 36)
     selectionPill.style.left = `${left}px`
     selectionPill.style.top = `${top}px`
   }

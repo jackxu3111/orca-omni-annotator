@@ -101,17 +101,23 @@ export class Sidebar {
     const card = this.cards.get(id)
     if (!card || this.node.hidden) return
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-    card.node.scrollIntoView({ behavior: reduced || focus ? 'instant' : 'smooth', block: 'nearest' })
+    card.node.scrollIntoView({ behavior: reduced || focus ? 'instant' : 'smooth', block: 'nearest', inline: 'nearest' })
     if (focus) {
-      card.input.scrollIntoView({ block: 'nearest' })
+      card.input.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       card.input.focus({ preventScroll: true })
     }
   }
 
-  open() {
-    this.node.hidden = false
+  /** Recomputes textarea heights after the sidebar becomes visible or changes width. */
+  reflow() {
+    if (this.node.hidden) return
     grow(this.note)
     this.node.querySelectorAll('article textarea').forEach(input => grow(input as HTMLTextAreaElement))
+  }
+
+  open() {
+    this.node.hidden = false
+    this.reflow()
   }
 
   get hasDrafts() {
