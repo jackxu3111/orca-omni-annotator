@@ -1,0 +1,20 @@
+{
+  "name": "omni-annotator-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "docx-preview": "^0.4.1",
+    "fflate": "^0.8.3",
+    "markdown-it": "^14.1.0",
+    "pdfjs-dist": "4.10.38"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "~5.9.3"
+  }
+}

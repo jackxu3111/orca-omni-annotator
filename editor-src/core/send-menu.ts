@@ -1,20 +1,34 @@
-import type { ImageInfo, LiveTarget, Review, Target } from '../shared/types'
-import { formatAnnotationPrompt } from '../shared/prompt'
+import { formatDocumentPrompt, formatPageLabel } from '../../shared/prompt'
+import type {
+  AnnotatedPageRef,
+  DocumentInfo,
+  DocumentPromptInput,
+  LiveTarget,
+  Review,
+  Target,
+  VisualItem
+} from '../../shared/types'
+import type { DocumentAdapter } from './adapter'
+import { transfer, upload } from './export'
 import { agentLogo, button, el, icon } from './ui'
-import type { Bitmap } from './hash'
-import { renderAnnotatedImage, transfer, upload } from './export'
 
-export type Snapshot = { info: ImageInfo; bitmap: Bitmap; review: Review; resolved: Promise<void> }
+export type DocumentSnapshot = {
+  info: DocumentInfo
+  review: Review
+  adapter: DocumentAdapter
+  resolved: Promise<void>
+}
+
 type Actions = {
-  snapshot(): Snapshot
-  delivered(snapshot: Snapshot, label: string, keep: boolean): void
+  snapshot(): DocumentSnapshot
+  delivered(snapshot: DocumentSnapshot, label: string, keep: boolean): void
   toast(message: string): void
 }
 
 export class SendMenu {
   readonly send = button('发送给 Agent', () => this.toggle(), 'send')
-  readonly copy = button('复制指令和批注图路径', () => this.run('copy'), 'copy')
-  readonly save = button('导出 PNG', () => this.run('save'), 'save')
+  readonly copy = button('复制批注指令', () => this.run('copy'), 'copy')
+  readonly save = button('导出标注 PNG', () => this.run('save'), 'save')
   private pop = el('div', 'popover')
   private list = el('div', 'targets')
   private now = el('input')
@@ -22,6 +36,7 @@ export class SendMenu {
   private busy = false
   private ready = false
   private generation = 0
+
   constructor(private actions: Actions) {
     this.send.className = 'send'
     this.send.append(this.count)
@@ -35,7 +50,7 @@ export class SendMenu {
     const label = el('label')
     this.now.type = 'checkbox'
     label.append(this.now, '忙碌时立即插队 (--now)')
-    const footer = button('仅导出批注图并复制指令', () => this.run('copy'))
+    const footer = button('仅复制批注指令（按需导出 PNG）', () => this.run('copy'))
     footer.prepend(icon('copy'))
     this.pop.append(head, label, this.list, footer)
     document.body.append(this.pop)
@@ -45,6 +60,7 @@ export class SendMenu {
     if (!orca.files?.saveAs) this.save.title = '当前环境不支持另存为 PNG'
     this.update([], false)
   }
+
   update(items: Review['items'], ready: boolean) {
     this.ready = ready
     const pending = items.filter(i => !i.sentAt).length
@@ -55,10 +71,12 @@ export class SendMenu {
     this.send.disabled = this.copy.disabled = this.busy || !ready
     this.save.disabled = this.busy || !ready || !orca.files?.saveAs
   }
+
   close() {
     this.pop.hidden = true
     this.send.setAttribute('aria-expanded', 'false')
   }
+
   toggle() {
     if (this.send.disabled) return
     if (!this.pop.hidden) { this.close(); return }
@@ -69,6 +87,7 @@ export class SendMenu {
       .catch(() => { this.now.checked = false }).finally(() => { this.now.disabled = false })
     this.refresh()
   }
+
   private async refresh() {
     const generation = ++this.generation
     const loading = el('div', 'message', '获取发送目标…')
@@ -102,6 +121,7 @@ export class SendMenu {
       if (generation === this.generation) this.list.replaceChildren(el('div', 'message', '无法获取目标，请刷新重试'))
     }
   }
+
   private row(target: LiveTarget) {
     const btn = button(target.label, () => this.run(target))
     btn.replaceChildren(agentLogo(target.agent, target.kind))
@@ -130,35 +150,87 @@ export class SendMenu {
     }
   }
 
+  private groupVisualPages(review: Review): Map<number, { number: number; item: VisualItem }[]> {
+    const byPage = new Map<number, { number: number; item: VisualItem }[]>()
+    review.items.forEach((item, index) => {
+      if (item.kind === 'text' || item.orphaned) return
+      const page = item.page ?? 1
+      const list = byPage.get(page) ?? []
+      list.push({ number: index + 1, item })
+      byPage.set(page, list)
+    })
+    return byPage
+  }
+
   private async run(destination: Target | 'save' | 'copy') {
     if (this.busy || !this.ready) return
     this.close()
     this.busy = true
     const snapshot = this.actions.snapshot()
-    const { review, bitmap, info } = snapshot
+    const { review, info, adapter } = snapshot
     this.update(review.items, true)
     this.send.classList.add('busy')
     try {
-      const blob = await renderAnnotatedImage(bitmap, review.items)
+      const byPage = this.groupVisualPages(review)
+
       if (destination === 'save') {
+        const targetPage = byPage.size ? [...byPage.keys()].sort((a, b) => a - b)[0] : 1
+        const pageItems = byPage.get(targetPage) ?? []
+        const blob = await adapter.renderAnnotatedPagePng(targetPage, pageItems)
+        const baseName = (info.fileName || 'Document').replace(/\.[^.]+$/, '')
+        const pageSuffix = info.pageCount > 1 ? `-p${targetPage}` : ''
         const saved = await orca.files!.saveAs({
-          suggestedName: (info.fileName || 'Image').replace(/\.[^.]+$/, '') + '-annotated.png',
-          mimeType: 'image/png', data: await blob.arrayBuffer()
+          suggestedName: `${baseName}${pageSuffix}-annotated.png`,
+          mimeType: 'image/png',
+          data: await blob.arrayBuffer()
         })
         if (saved.status === 'saved') this.actions.toast('已导出批注 PNG')
         return
       }
+
       await snapshot.resolved
-      const annotatedImagePath = await upload(blob, info.fileName || 'Image', info.filePath)
-      const payload = { width: info.width, height: info.height, ...(info.filePath ? { filePath: info.filePath } : {}),
-        globalNote: review.globalNote, items: review.items, annotatedImagePath }
+      const annotatedPages: AnnotatedPageRef[] = []
+
+      // Smart on-demand export: export PNGs ONLY for pages with visual box/pin markers
+      // (or always export the single image for image documents so globalNote-only reviews keep v0.1.0 behavior).
+      const pagesToExport = info.docKind === 'image' && byPage.size === 0
+        ? [1]
+        : [...byPage.keys()].sort((a, b) => a - b)
+
+      for (const page of pagesToExport) {
+        const pageItems = byPage.get(page) ?? []
+        const blob = await adapter.renderAnnotatedPagePng(page, pageItems)
+        const baseName = (info.fileName || 'Document').replace(/\.[^.]+$/, '')
+        const exportName = info.pageCount > 1 ? `${baseName}-p${page}.png` : (info.fileName || 'Image.png')
+        const imagePath = await upload(blob, exportName, info.filePath)
+        const label = formatPageLabel(info.docKind, page) || '全文'
+        annotatedPages.push({ page, label, imagePath })
+      }
+
+      const documentPayload: DocumentPromptInput = {
+        docKind: info.docKind,
+        renderEngine: info.renderEngine,
+        fileName: info.fileName,
+        ...(info.filePath ? { filePath: info.filePath } : {}),
+        pageCount: info.pageCount,
+        pages: info.pages,
+        globalNote: review.globalNote,
+        items: review.items,
+        annotatedPages
+      }
+
       if (destination === 'copy') {
-        if (await this.clipboard(formatAnnotationPrompt(payload))) this.actions.toast('已复制指令和批注图路径')
+        if (await this.clipboard(formatDocumentPrompt(documentPayload))) {
+          this.actions.toast(annotatedPages.length ? '已复制批注指令和标注图路径' : '已复制结构化批注指令')
+        }
         return
       }
+
       const behavior = await orca.settings.get('afterSendBehavior')
       const request = await transfer({
-        target: destination, annotatedImagePath, payload, steerNow: this.now.checked
+        target: destination,
+        steerNow: this.now.checked,
+        documentPayload
       })
       const result = await orca.plugin.request('annotations.send', request)
       this.actions.delivered(snapshot, result.targetLabel, behavior === 'keep')

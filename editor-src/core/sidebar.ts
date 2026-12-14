@@ -1,26 +1,34 @@
-import { addComment, editComment, removeComment, removeItem } from '../shared/state'
-import type { Review, Item, Comment } from '../shared/types'
-import type { Bitmap } from './hash'
-import { thumbnail } from './export'
+import { formatPageLabel } from '../../shared/prompt'
+import { addComment, editComment, removeComment, removeItem } from '../../shared/state'
+import type { Comment, DocKind, Item, Review, TextItem, VisualItem } from '../../shared/types'
 import { button, el, field, grow, icon } from './ui'
 
 type Actions = {
   get(): Review
+  getDocKind(): DocKind
+  renderThumbnail(item: VisualItem): Promise<HTMLCanvasElement | null> | HTMLCanvasElement | null
   commit(next: Review, merge?: boolean): void
   select(id: string): void
   hover(id: string): void
 }
+
 type Card = {
-  node: HTMLElement; item: Item; input: HTMLTextAreaElement; badge: HTMLElement
+  node: HTMLElement
+  item: Item
+  input: HTMLTextAreaElement
+  badge: HTMLElement
   edit?: { id: string; input: HTMLTextAreaElement }
 }
 
 export class Sidebar {
   readonly node = el('aside')
-  private note = field('对整张图的要求…')
+  private note = field('对整份文件的修改要求…')
   private list = el('section', 'list')
+  private emptyTitle = el('strong', '', '在文件上标出需要修改的位置')
+  private emptyHint1 = el('div', '', '划选文字添加批注 (T) · 拖拽画框 (R) · 打点 (P)')
+  private emptyHint2 = el('div', '', '⌘⇧Enter 一键发送给 Agent')
   private cards = new Map<string, Card>()
-  private bitmap?: Bitmap
+  private docKey = ''
   private merge = false
 
   constructor(private actions: Actions) {
@@ -34,17 +42,30 @@ export class Sidebar {
     const empty = el('div', 'empty')
     const art = el('div', 'art')
     art.append(icon('box'), icon('pin'))
-    empty.append(art, el('strong', '', '在图上标出需要修改的位置'),
-      el('div', '', '拖拽画框 (R) · 点选打点 (P)'), el('div', '', '空格拖动画布 · ⌘⇧Enter 发送'))
+    empty.append(art, this.emptyTitle, this.emptyHint1, this.emptyHint2)
     this.node.append(top, this.list, empty)
   }
 
-  sync(bitmap: Bitmap) {
-    if (this.bitmap !== bitmap) {
-      this.bitmap = bitmap
+  reset(docKey: string, docKind: DocKind) {
+    if (this.docKey !== docKey) {
+      this.docKey = docKey
       this.list.replaceChildren()
       this.cards.clear()
     }
+    if (docKind === 'image') {
+      this.note.placeholder = '对整张图的要求…'
+      this.emptyTitle.textContent = '在图上标出需要修改的位置'
+      this.emptyHint1.textContent = '拖拽画框 (R) · 点选打点 (P)'
+      this.emptyHint2.textContent = '空格拖动画布 · ⌘⇧Enter 发送'
+    } else {
+      this.note.placeholder = '对整份文档的修改要求…'
+      this.emptyTitle.textContent = '划选文字或画框标出需要修改的位置'
+      this.emptyHint1.textContent = '划选文字 (T) · 拖拽画框 (R) · 点选打点 (P)'
+      this.emptyHint2.textContent = '⌘F 查找 · ⌘⇧Enter 发送给 Agent'
+    }
+  }
+
+  sync() {
     const { items, globalNote } = this.actions.get()
     if (globalNote !== this.note.value) {
       this.note.value = globalNote
@@ -52,9 +73,11 @@ export class Sidebar {
       grow(this.note)
     }
     const ids = new Set(items.map(i => i.id))
-    for (const [id, card] of this.cards) if (!ids.has(id)) {
-      card.node.remove()
-      this.cards.delete(id)
+    for (const [id, card] of this.cards) {
+      if (!ids.has(id)) {
+        card.node.remove()
+        this.cards.delete(id)
+      }
     }
     items.forEach((item, i) => {
       const old = this.cards.get(item.id)
@@ -73,6 +96,7 @@ export class Sidebar {
       node.classList.toggle('hover', id === hover)
     }
   }
+
   reveal(id: string, focus = false) {
     const card = this.cards.get(id)
     if (!card || this.node.hidden) return
@@ -83,15 +107,17 @@ export class Sidebar {
       card.input.focus({ preventScroll: true })
     }
   }
+
   open() {
     this.node.hidden = false
     grow(this.note)
     this.node.querySelectorAll('article textarea').forEach(input => grow(input as HTMLTextAreaElement))
   }
+
   get hasDrafts() {
     return Array.from(this.cards.values()).some(card => !!card.input.value.trim() || !!card.edit)
   }
-  // Include text already typed when the user sends via shortcut without pressing Enter first.
+
   flushDrafts() {
     let next = this.actions.get()
     for (const [id, card] of this.cards) {
@@ -103,23 +129,57 @@ export class Sidebar {
     }
     if (next !== this.actions.get()) this.actions.commit(next)
   }
+
+  private formatReadout(item: Item): string {
+    const docKind = this.actions.getDocKind()
+    const pageLabel = formatPageLabel(docKind, item.page ?? 1)
+    const lineLabel = item.sourceRange
+      ? (item.sourceRange.startLine === item.sourceRange.endLine
+          ? `L${item.sourceRange.startLine}`
+          : `L${item.sourceRange.startLine}–${item.sourceRange.endLine}`)
+      : ''
+    if (item.kind === 'text') {
+      return [pageLabel, lineLabel, item.sourceRange?.heading].filter(Boolean).join(' · ') || '文本选区'
+    }
+    const box = item.kind === 'box'
+    const coords = `${item.x},${item.y}${box ? ` · ${item.w}×${item.h}` : ''}`
+    return [pageLabel, lineLabel, coords].filter(Boolean).join(' · ')
+  }
+
   private makeCard(item: Item, draft = '') {
     const { actions } = this, id = item.id
     const node = el('article')
     const head = el('header')
     const badge = el('b', 'badge')
-    const box = item.kind === 'box'
-    const coords = item.x + ',' + item.y + (box ? ' · ' + item.w + '×' + item.h : '')
+    const kindText = item.kind === 'text' ? '文本' : item.kind === 'box' ? 'Box' : 'Pin'
+    const coords = this.formatReadout(item)
     const readout = el('span', 'coord', coords)
     readout.title = coords
-    head.append(badge, el('span', 'kind', box ? 'Box' : 'Pin'), readout)
+    head.append(badge, el('span', 'kind', kindText), readout)
+    if (item.orphaned) head.append(el('span', 'orphan-badge', '已变动'))
     if (item.sentAt) head.append(el('span', 'sent', '已发送'))
-    const del = button('删除区域', () => actions.commit(removeItem(actions.get(), id)), 'trash')
+    const del = button('删除批注', () => actions.commit(removeItem(actions.get(), id)), 'trash')
     del.className = 'danger'
     head.append(del)
-    const preview = el('div', 'preview')
-    preview.append(thumbnail(this.bitmap!, item))
-    node.append(head, preview)
+    node.append(head)
+
+    if (item.kind === 'text') {
+      const preview = this.buildTextPreview(item)
+      node.append(preview)
+    } else {
+      const preview = el('div', 'preview')
+      node.append(preview)
+      void Promise.resolve(actions.renderThumbnail(item)).then(canvas => {
+        if (canvas) preview.replaceChildren(canvas)
+        else preview.hidden = true
+      }).catch(() => { preview.hidden = true })
+      if (item.extractedText?.trim()) {
+        const snippet = el('div', 'extracted-snippet', item.extractedText.trim())
+        snippet.title = item.extractedText.trim()
+        node.append(snippet)
+      }
+    }
+
     const input = field('添加批注…', draft)
     const card: Card = { node, item, input, badge }
     for (const comment of item.comments) this.comment(card, comment)
@@ -144,6 +204,16 @@ export class Sidebar {
     node.onpointerdown = e => { if (!(e.target as Element).closest('button')) actions.select(id) }
     input.onfocus = () => actions.select(id)
     return card
+  }
+
+  private buildTextPreview(item: TextItem) {
+    const box = el('div', 'quote-preview')
+    const text = el('blockquote', '', item.quote)
+    box.append(text)
+    if (item.sourceRange?.heading) {
+      box.append(el('small', '', item.sourceRange.heading))
+    }
+    return box
   }
 
   private comment(card: Card, comment: Comment) {
