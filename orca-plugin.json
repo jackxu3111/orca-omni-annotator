@@ -149,28 +149,6 @@
         "title": "Steer busy chat immediately (--now)",
         "type": "boolean",
         "default": false
-      },
-      {
-        "key": "officeRenderEngine",
-        "title": "Word & PowerPoint render engine",
-        "type": "string",
-        "enum": [
-          "auto",
-          "builtin",
-          "libreoffice"
-        ],
-        "enumLabels": [
-          "Auto (High-fidelity built-in for PPTX; LibreOffice when installed for DOCX)",
-          "Built-in offline renderer only",
-          "LibreOffice high-fidelity PDF mode"
-        ],
-        "default": "auto"
-      },
-      {
-        "key": "libreofficePath",
-        "title": "Custom LibreOffice (soffice) path (optional)",
-        "type": "string",
-        "default": ""
       }
     ]
   }

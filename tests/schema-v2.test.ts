@@ -141,6 +141,15 @@ test('migrateSavedReview passes through valid schemaVersion 2 reviews with text 
   const out = migrateSavedReview(v2)
   assert.ok(out)
   assert.deepEqual(out, v2)
+
+  const legacyLibreOffice = migrateSavedReview({
+    ...v2,
+    docKind: 'pptx',
+    renderEngine: 'libreoffice'
+  })
+  assert.ok(legacyLibreOffice)
+  assert.equal(legacyLibreOffice.renderEngine, 'builtin')
+  assert.deepEqual(legacyLibreOffice.items, v2.items)
 })
 
 const textAnchor: TextAnchor = {

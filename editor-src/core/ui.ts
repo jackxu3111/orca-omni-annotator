@@ -26,8 +26,7 @@ const icons = {
   check: 'M4 12l5 5L20 6',
   search: 'M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16Zm10 2-4.35-4.35',
   prev: 'm15 18-6-6 6-6',
-  next: 'm9 18 6-6-6-6',
-  layers: 'M12 3 3 8l9 5 9-5-9-5ZM3 12l9 5 9-5M3 16l9 5 9-5'
+  next: 'm9 18 6-6-6-6'
 }
 export type Icon = keyof typeof icons
 

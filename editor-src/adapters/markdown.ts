@@ -167,7 +167,6 @@ export class MarkdownAdapter implements DocumentAdapter {
     const size = { width: this.page.offsetWidth, height: this.page.offsetHeight }
     if (!size.width || !size.height) throw new Error('无法获取 Markdown 页面尺寸')
     const host = el('div')
-    host.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:5'
     this.page.append(host)
     const overlay = new PageOverlay(1, size, host, {
       getTool: () => this.tool,
@@ -291,10 +290,6 @@ export class MarkdownAdapter implements DocumentAdapter {
   setTool(tool: EditorTool) {
     this.tool = tool
     this.state?.overlay.updateTool()
-    if (this.state) {
-      const hits = this.state.overlay.layer.querySelector<HTMLElement>('.omni-visual-hits')
-      if (hits) hits.style.pointerEvents = 'none'
-    }
   }
 
   setSpacePan(active: boolean) {

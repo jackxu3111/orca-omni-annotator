@@ -1,7 +1,6 @@
-import type { OfficeDetectResult } from '../../shared/protocol'
-import type { Item, RenderEngine, Size, TextAnchor, VisualAnchor, VisualItem } from '../../shared/types'
+import type { Item, Size, TextAnchor, VisualAnchor, VisualItem } from '../../shared/types'
 import type { AdapterContext, DocumentAdapter, DocumentMeta, EditorTool } from '../core/adapter'
-import { renderDomElementToAnnotatedPng, thumbnail, uploadBinary } from '../core/export'
+import { renderDomElementToAnnotatedPng, thumbnail } from '../core/export'
 import { decode } from '../core/hash'
 import { PageOverlay } from '../core/page-overlay'
 import {
@@ -10,7 +9,6 @@ import {
 import type { DocumentSource } from '../core/sync'
 import { el } from '../core/ui'
 import { ArchiveRejectedError } from './ooxml-zip'
-import { PdfAdapter } from './pdf'
 
 export type OfficeKind = 'pptx' | 'docx'
 export type BuiltinRenderResult = {
@@ -20,107 +18,24 @@ export type BuiltinRenderResult = {
   extraExportCss?: string
 }
 
-type OfficeLoad = { source: DocumentSource; ctx: AdapterContext; detection: Promise<OfficeDetectResult> }
-type OfficeView = Omit<DocumentAdapter, 'load' | 'docKind' | 'expectedContentKind' | 'extensions'>
 type NumberedVisual = { number: number; item: VisualItem }
 
-async function readPdfChunk(jobId: string, index: number) {
-  for (let retry = 0; ; retry++) {
-    try {
-      return await orca.plugin.request('office.readChunk', { jobId, index })
-    } catch (error) {
-      const failure = error as { code?: string; retryAfterMs?: number }
-      if (failure?.code !== 'rate_limited' || retry >= 4) throw error
-      await new Promise(resolve => setTimeout(resolve, failure.retryAfterMs || 1000))
-    }
-  }
-}
-
-async function convert({ source, ctx }: OfficeLoad, fileType: OfficeKind) {
-  const sourcePath = ctx.getFilePath()
-  const location = sourcePath ? { sourcePath } : {
-    uploadId: await uploadBinary(source.bytes, ctx.getFileName() || 'document.' + fileType)
-  }
-  const { jobId, byteLength, chunkCount } = await orca.plugin.request('office.convertToPdf', {
-    sha256: source.sha256, fileType, ...location
-  })
-  if (!Number.isSafeInteger(byteLength) || byteLength <= 0 || byteLength > 100 * 1024 * 1024) {
-    throw new Error('转换后的 PDF 体积无效或超过 100 MiB 上限')
-  }
-  const pdf = new Uint8Array(byteLength)
-  let offset = 0
-  for (let index = 0; index < chunkCount; index++) {
-    const { data } = await readPdfChunk(jobId, index)
-    const raw = atob(data)
-    if (offset + raw.length > byteLength) throw new Error('PDF 分块超出范围')
-    for (let i = 0; i < raw.length; i++) pdf[offset++] = raw.charCodeAt(i)
-  }
-  if (offset !== byteLength) throw new Error('PDF 分块不完整')
-  return pdf.buffer
-}
-
-// Shared here so the DOCX entry never bundles pptx-renderer/ECharts and PPTX never bundles docx-preview.
+// Shared built-in page/overlay host for Office formats without bundling pdf.js or docx-preview across entries.
 export abstract class OfficeAdapter implements DocumentAdapter {
   abstract readonly docKind: OfficeKind
   abstract readonly extensions: string[]
   readonly expectedContentKind = 'bytes' as const
-  private current?: OfficeLoad
-  private view?: OfficeView
+  private view?: BuiltinPages
   private generation = 0
-
-  protected get preferBuiltinInAuto(): boolean { return false }
 
   protected abstract renderBuiltin(
     source: DocumentSource,
     wrap: HTMLElement
   ): Promise<HTMLElement[] | BuiltinRenderResult>
 
-  async load(source: DocumentSource, ctx: AdapterContext, preferEngine?: RenderEngine) {
+  async load(source: DocumentSource, ctx: AdapterContext): Promise<DocumentMeta> {
     if (source.kind !== 'bytes') throw new Error('需要二进制 Office 文件')
-    const detection = orca.plugin.request('office.detect').catch(() => ({ available: false }))
-    const preference = preferEngine === 'builtin' || preferEngine === 'libreoffice'
-      ? preferEngine : ctx.getSettings().officeRenderEngine || 'auto'
-    return this.open({ source, ctx, detection }, preference)
-  }
-
-  async toggleEngine(nextEngine: RenderEngine) {
-    if (!this.current || nextEngine === 'native') throw new Error('无法切换 Office 渲染引擎')
-    return this.open(this.current, nextEngine)
-  }
-
-  private async open(doc: OfficeLoad, preference: 'auto' | 'builtin' | 'libreoffice'): Promise<DocumentMeta> {
     const generation = ++this.generation
-    const { source, ctx } = doc
-    const { available } = await doc.detection
-    const activate = (view: OfficeView, meta: DocumentMeta) => {
-      if (generation !== this.generation) throw new Error('文档已更换')
-      this.view?.dispose()
-      this.view = view
-      this.current = doc
-      view.setTool(ctx.getTool())
-      return meta
-    }
-    const useLibreOffice = preference === 'libreoffice' ||
-      (preference === 'auto' && available && !this.preferBuiltinInAuto)
-    if (useLibreOffice) {
-      const pdf = new PdfAdapter({
-        docKind: this.docKind,
-        renderEngine: 'libreoffice',
-        supportsEngineToggle: true,
-        engineHint: this.docKind === 'pptx' ? '切换至内置高保真渲染' : '切换至内置渲染',
-        onToggleEngine: (next: RenderEngine) => this.toggleEngine(next)
-      })
-      try {
-        const bytes = await convert(doc, this.docKind)
-        if (generation !== this.generation) throw new Error('文档已更换')
-        return activate(pdf, await pdf.loadPdfBytes(bytes, source.sha256, ctx))
-      } catch (err) {
-        pdf.dispose()
-        if (preference !== 'auto' || generation !== this.generation) throw err
-        ctx.onToast('LibreOffice 转换失败，已切换至内置渲染')
-      }
-    }
-
     const builtin = new BuiltinPages(ctx, this.docKind)
     try {
       const rendered = await this.renderBuiltin(source, builtin.wrap)
@@ -130,7 +45,14 @@ export abstract class OfficeAdapter implements DocumentAdapter {
         throw new Error('文档已更换')
       }
       const pages = await builtin.mount(result)
-      return activate(builtin, {
+      if (generation !== this.generation) {
+        builtin.dispose()
+        throw new Error('文档已更换')
+      }
+      this.view?.dispose()
+      this.view = builtin
+      builtin.setTool(ctx.getTool())
+      return {
         docKind: this.docKind,
         renderEngine: 'builtin',
         pages,
@@ -139,12 +61,8 @@ export abstract class OfficeAdapter implements DocumentAdapter {
         supportsTextTool: true,
         supportsVisualTool: true,
         supportsZoom: true,
-        supportsFind: true,
-        supportsEngineToggle: available,
-        engineHint: available
-          ? (this.docKind === 'pptx' ? '切换至 LibreOffice PDF 模式' : '切换至 LibreOffice 高保真渲染')
-          : '未检测到 LibreOffice'
-      })
+        supportsFind: true
+      }
     } catch (err) {
       builtin.dispose()
       throw err
@@ -153,18 +71,18 @@ export abstract class OfficeAdapter implements DocumentAdapter {
 
   syncItems(items: Item[], selected: string, hovered: string) { this.view?.syncItems(items, selected, hovered) }
   setTool(tool: EditorTool) { this.view?.setTool(tool) }
-  setSpacePan(active: boolean) { this.view?.setSpacePan?.(active) }
+  setSpacePan(active: boolean) { this.view?.setSpacePan(active) }
   cancelInteraction() { this.view?.cancelInteraction() }
   revealItem(id: string) { this.view?.revealItem(id) }
-  resolveSelection(sel: Selection) { return this.view?.resolveSelection?.(sel) ?? null }
-  reanchorText(anchor: TextAnchor) { return this.view?.reanchorText?.(anchor) ?? null }
-  zoom(factor: number) { this.view?.zoom?.(factor) }
-  fit(actual?: boolean) { this.view?.fit?.(actual) }
-  goToPage(page: number) { this.view?.goToPage?.(page) }
+  resolveSelection(sel: Selection) { return this.view?.resolveSelection(sel) ?? null }
+  reanchorText(anchor: TextAnchor) { return this.view?.reanchorText(anchor) ?? null }
+  zoom(factor: number) { this.view?.zoom(factor) }
+  fit(actual?: boolean) { this.view?.fit(actual) }
+  goToPage(page: number) { this.view?.goToPage(page) }
   find(query: string, direction?: 1 | -1) {
-    return this.view?.find?.(query, direction) ?? { count: 0, current: 0 }
+    return this.view?.find(query, direction) ?? { count: 0, current: 0 }
   }
-  clearFind() { this.view?.clearFind?.() }
+  clearFind() { this.view?.clearFind() }
   renderThumbnail(item: VisualItem) { return this.view?.renderThumbnail(item) ?? null }
   async renderAnnotatedPagePng(page: number, items: NumberedVisual[]) {
     if (!this.view) throw new Error('文档未加载')
@@ -174,7 +92,6 @@ export abstract class OfficeAdapter implements DocumentAdapter {
     this.generation++
     this.view?.dispose()
     this.view = undefined
-    this.current = undefined
   }
 }
 
@@ -198,7 +115,7 @@ function enrichVisual(element: HTMLElement, anchor: VisualAnchor): VisualAnchor 
   return { ...anchor, extractedText: text.join(' ').replace(/\s+/g, ' ').trim() || undefined }
 }
 
-class BuiltinPages implements OfficeView {
+class BuiltinPages {
   readonly wrap: HTMLElement
   private scroll = el('div', 'doc-scroll')
   private pages: Page[] = []
@@ -246,7 +163,6 @@ class BuiltinPages implements OfficeView {
       const size = { width: element.offsetWidth, height: element.offsetHeight }
       if (!size.width || !size.height) throw new Error('无法获取页面尺寸')
       const host = el('div')
-      host.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:50'
       element.append(host)
       const overlay = new PageOverlay(this.pages.length + 1, size, host, {
         getTool: () => this.tool,
@@ -277,12 +193,7 @@ class BuiltinPages implements OfficeView {
 
   setTool(tool: EditorTool) {
     this.tool = tool
-    for (const { overlay } of this.pages) {
-      overlay.updateTool()
-      // Only badge buttons capture clicks over selectable document text.
-      const hits = overlay.layer.querySelector<HTMLElement>('.omni-visual-hits')
-      if (hits) hits.style.pointerEvents = 'none'
-    }
+    for (const { overlay } of this.pages) overlay.updateTool()
   }
 
   setSpacePan(active: boolean) {

@@ -10,8 +10,8 @@ Universal file annotation for [Orca](https://onorca.dev) (`jackxu3111.omni-annot
 | --- | --- | --- |
 | Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.avif` | **Default** |
 | PDF | `.pdf` | **Default** |
-| Word | `.docx` | **Default** — built-in zero-dependency viewer, with optional high-fidelity LibreOffice rendering |
-| PowerPoint | `.pptx` | **Default** — built-in slide renderer, with optional high-fidelity LibreOffice rendering |
+| Word | `.docx` | **Default** — built-in zero-dependency offline viewer bundled with the plugin |
+| PowerPoint | `.pptx` | **Default** — built-in high-fidelity offline slide renderer bundled with the plugin |
 | Markdown | `.md`, `.markdown`, `.mdx` | **Optional** — Orca's native Markdown editor remains the default; switch to Annotate for dual-mode review with source line mapping |
 
 ## Dual-Mode Annotation
@@ -20,7 +20,7 @@ Annotate combines text selection highlights (`T`) with visual boxes (`R`) and pi
 
 Text-only reviews send **zero screenshots**, saving export work, tokens, and latency. If a review contains visual boxes or pins, Annotate exports only the annotated pages or slides, with exact coordinates and extracted text included in the review prompt.
 
-Search documents with `⌘F`, navigate pages, and switch between **Built-in** and **LibreOffice High-Fidelity** rendering with one click for Word and PowerPoint documents.
+Search documents with `⌘F` and navigate pages cleanly across multi-page PDFs, Word documents, and PowerPoint decks.
 
 Annotations and comments are sent as a structured review to active Orca Chat sessions or Terminal agents, with an export-and-copy option.
 
@@ -61,8 +61,6 @@ Open a supported file in Orca and choose **Annotate**. For Markdown, Annotate is
 | `exportDir` | `/tmp/orca-omni-annotator` | Directory for exported annotated images and oversized review prompts |
 | `maxExportFiles` | `50` | Maximum rotated exported PNGs to keep (`5`–`500`) |
 | `defaultSteerNow` | `false` | Steer busy Orca Chat sessions immediately (`--now`) |
-| `officeRenderEngine` | `auto` | Office rendering preference: `auto`, `builtin`, or `libreoffice` |
-| `libreofficePath` | `""` | Optional path to the LibreOffice executable |
 
 ## Data, Privacy & Permissions
 
@@ -100,14 +98,14 @@ orca plugin test . --json
 | --- | --- | --- |
 | 图片 | `.png`、`.jpg`、`.jpeg`、`.webp`、`.gif`、`.bmp`、`.avif` | 默认 |
 | PDF | `.pdf` | 默认 |
-| Word | `.docx` | 默认；内置零依赖查看器，可选高保真 LibreOffice 渲染 |
-| PowerPoint | `.pptx` | 默认；内置幻灯片渲染器，可选高保真 LibreOffice 渲染 |
+| Word | `.docx` | 默认；随插件内置的纯前端零外置依赖渲染器，安装即用 |
+| PowerPoint | `.pptx` | 默认；随插件内置的高保真离线幻灯片渲染器，安装即用 |
 | Markdown | `.md`、`.markdown`、`.mdx` | 可选；默认保留 Orca 原生 Markdown 编辑器，可随时切换到 Annotate 并映射源代码行号 |
 
 ### 双模式批注
 
 - `T` 选择文本并高亮；`R` 绘制框；`P` 添加标点；`V` 选择、移动或调整标记大小。按住 `Option / Alt` 可在已有框内嵌套标记。
-- `⌘F` 搜索文档并导航页面；Word 和 PowerPoint 可一键切换 **Built-in** 与 **LibreOffice High-Fidelity** 渲染模式。
+- 支持 `⌘F` 文内搜索与多页导航，所有文档格式开箱即用，无需额外安装任何外部转换软件。
 - 纯文本评审不会导出截图；包含框或标点的评审只导出被标注的页面/幻灯片，并在提示中附带精确坐标与提取文本。
 - `⌘Z / ⇧⌘Z` 撤销/重做，`⌘0 / ⌘1 / ⌘+ / ⌘−` 调整视图，`⌘⇧Enter` 发送评审。
 

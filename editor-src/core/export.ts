@@ -319,15 +319,6 @@ async function uploadBytes(blob: Blob, fileName: string, sourcePath?: string) {
   )
 }
 
-export async function uploadBinary(bytes: ArrayBuffer, fileName: string): Promise<string> {
-  const { uploadId } = await uploadChunks(
-    bytes,
-    byteLength => orca.plugin.request('transfer.begin', { fileName, byteLength }),
-    (uploadId, index, data) => orca.plugin.request('transfer.chunk', { uploadId, index, data })
-  )
-  return uploadId
-}
-
 export async function upload(blob: Blob, fileName: string, sourcePath?: string) {
   const ref = await uploadBytes(blob, fileName, sourcePath)
   return (await uploadRequest(() => orca.plugin.request('export.finish', ref))).annotatedImagePath

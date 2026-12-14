@@ -34,26 +34,6 @@ export type DocumentSendRequest = {
 
 export type AnySendRequest = SendRequest | DocumentSendRequest
 
-export type OfficeDetectResult = {
-  available: boolean
-  path?: string
-  version?: string
-}
-
-export type OfficeConvertInput = {
-  sha256: string
-  fileType: 'docx' | 'pptx'
-  sourcePath?: string
-  uploadId?: string
-}
-
-export type OfficeConvertResult = {
-  jobId: string
-  byteLength: number
-  chunkCount: number
-  cached: boolean
-}
-
 declare module 'orca' {
   interface PluginRequests {
     'image.resolvePath': { input: ImageQuery; output: ResolvedPath | null }
@@ -63,11 +43,6 @@ declare module 'orca' {
     'export.begin': { input: { fileName: string; byteLength: number; sourcePath?: string }; output: { uploadId: string } }
     'export.chunk': { input: { uploadId: string; index: number; data: string }; output: null }
     'export.finish': { input: { uploadId: string }; output: { annotatedImagePath: string } }
-    'transfer.begin': { input: { fileName: string; byteLength: number }; output: { uploadId: string } }
-    'transfer.chunk': { input: { uploadId: string; index: number; data: string }; output: null }
-    'office.detect': { output: OfficeDetectResult }
-    'office.convertToPdf': { input: OfficeConvertInput; output: OfficeConvertResult }
-    'office.readChunk': { input: { jobId: string; index: number }; output: { data: string } }
     'annotations.send': {
       input: Transfer<AnySendRequest>
       output: {

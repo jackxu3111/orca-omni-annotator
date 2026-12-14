@@ -55,6 +55,7 @@ export class SendMenu {
     this.pop.append(head, label, this.list, footer)
     document.body.append(this.pop)
     document.addEventListener('pointerdown', e => {
+      if (this.pop.hidden) return
       if (!this.pop.contains(e.target as Node) && !this.send.contains(e.target as Node)) this.close()
     })
     if (!orca.files?.saveAs) this.save.title = '当前环境不支持另存为 PNG'

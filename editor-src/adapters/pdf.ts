@@ -2,7 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs'
 import { TextLayer } from 'pdfjs-dist/legacy/build/pdf.mjs'
 import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 import { unzipSync } from 'fflate'
-import type { Item, RenderEngine, Size, TextAnchor, VisualAnchor, VisualItem } from '../../shared/types'
+import type { Item, Size, TextAnchor, VisualAnchor, VisualItem } from '../../shared/types'
 import type { AdapterContext, DocumentAdapter, DocumentMeta, EditorTool, FindResult } from '../core/adapter'
 import { canvasToPngBlob, drawOverlaysOnCanvas } from '../core/export'
 import { PageOverlay } from '../core/page-overlay'
@@ -27,14 +27,6 @@ type PdfTextItem = PdfTextContent['items'][number] & {
 type RenderTask = ReturnType<PdfPage['render']>
 type NumberedVisual = { number: number; item: VisualItem }
 type FindMatch = { page: number; quote: string; prefix: string; suffix: string }
-
-export type PdfAdapterOptions = {
-  docKind?: 'pdf' | 'docx' | 'pptx'
-  renderEngine?: 'native' | 'libreoffice'
-  supportsEngineToggle?: boolean
-  engineHint?: string
-  onToggleEngine?: (next: RenderEngine) => Promise<DocumentMeta>
-}
 
 type PdfPageView = {
   page: PdfPage
@@ -89,11 +81,10 @@ function clamp(value: number, low: number, high: number) {
 }
 
 export class PdfAdapter implements DocumentAdapter {
-  readonly docKind: 'pdf' | 'docx' | 'pptx'
+  readonly docKind = 'pdf' as const
   readonly expectedContentKind = 'bytes' as const
-  readonly extensions: string[]
+  readonly extensions = ['.pdf']
 
-  private readonly options: PdfAdapterOptions
   private ctx?: AdapterContext
   private pdfDoc?: PdfDocument
   private scroll?: HTMLElement
@@ -113,15 +104,7 @@ export class PdfAdapter implements DocumentAdapter {
   private currentMatch = -1
   private findMarks: HTMLElement[] = []
 
-  constructor(options: PdfAdapterOptions = {}) {
-    this.options = options
-    this.docKind = options.docKind ?? 'pdf'
-    this.extensions = this.docKind === 'pdf'
-      ? ['.pdf']
-      : this.docKind === 'docx' ? ['.docx'] : ['.pptx']
-  }
-
-  async load(source: DocumentSource, ctx: AdapterContext, _preferEngine?: RenderEngine): Promise<DocumentMeta> {
+  async load(source: DocumentSource, ctx: AdapterContext): Promise<DocumentMeta> {
     if (source.kind !== 'bytes') throw new Error('需要二进制 PDF 内容')
     return this.loadPdfBytes(source.bytes, source.sha256, ctx)
   }
@@ -167,7 +150,6 @@ export class PdfAdapter implements DocumentAdapter {
       textLayerElement.style.height = `${size.height}px`
       const chip = el('span', 'page-chip', String(index + 1))
       const host = el('div')
-      host.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:5'
       element.append(canvas, textLayerElement, chip, host)
 
       const overlay = new PageOverlay(index + 1, size, host, {
@@ -208,17 +190,14 @@ export class PdfAdapter implements DocumentAdapter {
 
     return {
       docKind: this.docKind,
-      renderEngine: this.options.renderEngine ?? 'native',
+      renderEngine: 'native',
       pageCount: this.pages.length,
       pages: pageSizes,
       defaultTool: 'text',
       supportsTextTool: true,
       supportsVisualTool: true,
       supportsZoom: true,
-      supportsFind: true,
-      ...(this.options.supportsEngineToggle && this.options.onToggleEngine
-        ? { supportsEngineToggle: true, engineHint: this.options.engineHint }
-        : {})
+      supportsFind: true
     }
   }
 
@@ -365,11 +344,7 @@ export class PdfAdapter implements DocumentAdapter {
 
   setTool(tool: EditorTool) {
     this.tool = tool
-    this.pages.forEach(page => {
-      page.overlay.updateTool()
-      const hits = page.overlay.layer.querySelector<HTMLElement>('.omni-visual-hits')
-      if (hits) hits.style.pointerEvents = 'none'
-    })
+    this.pages.forEach(page => page.overlay.updateTool())
   }
 
   setSpacePan(active: boolean) {
@@ -658,11 +633,6 @@ export class PdfAdapter implements DocumentAdapter {
     await task.promise
     drawOverlaysOnCanvas(canvas, page.size, items)
     return canvasToPngBlob(canvas)
-  }
-
-  async toggleEngine(nextEngine: RenderEngine): Promise<DocumentMeta> {
-    if (!this.options.onToggleEngine) throw new Error('无法切换 PDF 渲染引擎')
-    return this.options.onToggleEngine(nextEngine)
   }
 
   private disposeView() {

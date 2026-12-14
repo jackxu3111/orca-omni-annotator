@@ -82,8 +82,6 @@ export class PptxAdapter extends OfficeAdapter {
   readonly docKind = 'pptx' as const
   readonly extensions = ['.pptx']
 
-  protected override get preferBuiltinInAuto() { return true }
-
   protected async renderBuiltin(source: DocumentSource, wrap: HTMLElement): Promise<BuiltinRenderResult> {
     const parts = validateAndExtractOoxmlZip(new Uint8Array(source.bytes))
     const files = buildPptxFilesFromZip(parts)

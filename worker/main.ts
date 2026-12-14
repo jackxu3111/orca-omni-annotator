@@ -7,7 +7,6 @@ import type { AnySendRequest, DocumentSendRequest, SendRequest } from '../shared
 import type { AnnotatedPageRef, AnySavedReview, Settings } from '../shared/types'
 import { listTargets, resolvePath, type Cli } from './discovery'
 import { Uploads } from './exports'
-import { OfficeConverter } from './office'
 
 async function resolveOrcaBin() {
   if (process.env.ORCA_CLI_COMMAND) return process.env.ORCA_CLI_COMMAND
@@ -31,17 +30,13 @@ async function save(storage: OrcaWorkerApi['storage'], review: AnySavedReview) {
   return null
 }
 
-let activeConverter: OfficeConverter | undefined
-
 export function register(
   orca: OrcaWorkerApi,
   cli: Cli = run,
-  files = fs,
-  converter = new OfficeConverter({ files })
+  files = fs
 ) {
   const uploads = new Uploads(files)
   const { panels, host } = orca
-  activeConverter = converter
 
   panels.handle('image.resolvePath', (query, { signal }) => resolvePath(host, query, signal, files))
   panels.handle('file.resolvePath', (query, { signal }) => resolvePath(host, query, signal, files))
@@ -68,25 +63,6 @@ export function register(
     exports = operation.catch(() => {})
     return operation
   })
-
-  panels.handle('transfer.begin', ({ fileName, byteLength }, { panel }) =>
-    uploads.beginBinary(panel.id, fileName, byteLength))
-  panels.handle('transfer.chunk', ({ uploadId, index, data }, { panel }) =>
-    uploads.chunkBinary(panel.id, uploadId, index, data))
-
-  panels.handle('office.detect', async () =>
-    converter.detect(await orca.settings.get() as Partial<Settings>))
-  panels.handle('office.convertToPdf', async (input, { panel }) => {
-    const uploaded = input.uploadId ? uploads.takeBinary(panel.id, input.uploadId) : undefined
-    return converter.convertToPdf(
-      panel.id,
-      input,
-      await orca.settings.get() as Partial<Settings>,
-      uploaded
-    )
-  })
-  panels.handle('office.readChunk', ({ jobId, index }, { panel }) =>
-    converter.readChunk(panel.id, jobId, index))
 
   panels.handle('annotations.send', async (data, { panel }) => {
     const request = uploads.read<AnySendRequest>(panel.id, data)
@@ -138,11 +114,6 @@ export function register(
       .catch(() => {})
     return buildResponse(prompt, responsePages)
   })
-}
-
-export function deactivate() {
-  activeConverter?.dispose()
-  activeConverter = undefined
 }
 
 export default function activate(orca: OrcaWorkerApi) {

@@ -77,6 +77,7 @@ export class PageOverlay {
     private host: HTMLElement,
     private callbacks: OverlayCallbacks
   ) {
+    this.host.classList.add('omni-overlay-host')
     this.canvas.className = 'omni-visual-canvas'
     this.layer.append(this.highlights, this.canvas, this.hits)
     this.host.append(this.layer)
@@ -103,8 +104,8 @@ export class PageOverlay {
     const space = this.callbacks.getSpace()
     const interactive = !space && tool !== 'text'
     this.canvas.style.pointerEvents = interactive ? 'auto' : 'none'
-    this.hits.style.pointerEvents = tool === 'text' && !space ? 'auto' : 'none'
-    this.hits.hidden = tool !== 'text'
+    // Only individual badge buttons accept clicks over selectable text.
+    this.hits.hidden = tool !== 'text' || space
     this.canvas.style.cursor = space ? 'grab' : tool === 'select' ? 'default' : 'crosshair'
     if (!interactive) this.cancel()
   }

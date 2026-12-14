@@ -51,8 +51,7 @@ const docLabels: Record<DocKind, string> = {
 
 const engineLabels: Record<RenderEngine, string> = {
   native: '原生画布',
-  builtin: '内置纯前端渲染',
-  libreoffice: 'LibreOffice 高保真'
+  builtin: '内置纯前端渲染'
 }
 
 export function formatPageLabel(docKind: DocKind, page: number): string {

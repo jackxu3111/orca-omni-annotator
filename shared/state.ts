@@ -170,11 +170,16 @@ export function migrateSavedReview(raw: unknown): SavedReviewV2 | null {
   }
   if (data.schemaVersion === 2 && data.docKind && Array.isArray(data.pages)) {
     const v2 = data as SavedReviewV2
+    const renderEngine = v2.renderEngine === 'native'
+      ? 'native'
+      : v2.renderEngine === 'builtin'
+        ? 'builtin'
+        : (v2.docKind === 'docx' || v2.docKind === 'pptx' ? 'builtin' : 'native')
     return {
       ...v2,
       globalNote,
       pageCount: Math.max(1, v2.pageCount || v2.pages.length || 1),
-      renderEngine: v2.renderEngine || 'native',
+      renderEngine,
       updatedAt
     }
   }

@@ -140,7 +140,7 @@ test('formatDocumentPrompt renders multi-slide PPTX review with only marked-slid
   ]
   const base: DocumentPromptInput = {
     docKind: 'pptx',
-    renderEngine: 'libreoffice',
+    renderEngine: 'builtin',
     filePath: '/workspace/decks/q4-review.pptx',
     pageCount: 12,
     pages: Array.from({ length: 12 }, () => ({ width: 960, height: 540 })),
@@ -153,7 +153,7 @@ test('formatDocumentPrompt renders multi-slide PPTX review with only marked-slid
   }
 
   const text = formatDocumentPrompt(base)
-  assert.ok(text.includes('- 文档类型：PowerPoint (.pptx)（共 12 页 · 渲染引擎：LibreOffice 高保真）'))
+  assert.ok(text.includes('- 文档类型：PowerPoint (.pptx)（共 12 页 · 渲染引擎：内置纯前端渲染）'))
   assert.ok(text.includes(
     '- 标注页 PNG：\n' +
     '  - Slide 3：/workspace/out/q4-slide-3-annotated.png\n' +

@@ -24,8 +24,6 @@ export type DocumentMeta = {
   supportsVisualTool: boolean
   supportsZoom: boolean
   supportsFind: boolean
-  supportsEngineToggle?: boolean
-  engineHint?: string
 }
 
 export type AdapterContext = {
@@ -53,7 +51,7 @@ export interface DocumentAdapter {
   readonly docKind: DocKind
   readonly expectedContentKind: 'bytes' | 'text'
   readonly extensions: string[]
-  load(source: DocumentSource, ctx: AdapterContext, preferEngine?: RenderEngine): Promise<DocumentMeta>
+  load(source: DocumentSource, ctx: AdapterContext): Promise<DocumentMeta>
   syncItems(items: Item[], selected: string, hovered: string): void
   setTool(tool: EditorTool): void
   setSpacePan?(active: boolean): void
@@ -66,7 +64,6 @@ export interface DocumentAdapter {
   goToPage?(page: number): void
   find?(query: string, direction?: 1 | -1): FindResult
   clearFind?(): void
-  toggleEngine?(nextEngine: RenderEngine): Promise<DocumentMeta>
   renderThumbnail(item: VisualItem): Promise<HTMLCanvasElement | null> | HTMLCanvasElement | null
   renderAnnotatedPagePng(page: number, items: { number: number; item: VisualItem }[]): Promise<Blob>
   dispose(): void

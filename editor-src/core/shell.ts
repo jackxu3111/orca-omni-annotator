@@ -12,7 +12,6 @@ import type {
   Anchor,
   DocumentInfo,
   Item,
-  RenderEngine,
   Review,
   SavedReviewV2,
   Settings
@@ -290,40 +289,6 @@ export function mountEditorShell(options: ShellOptions) {
   pageNav.append(prevPageBtn, pageInput, pageTotal, nextPageBtn)
   pageNav.hidden = true
 
-  const engineGroup = el('div', 'group')
-  const engineToggleBtn = button('切换渲染引擎', async () => {
-    if (!current || !adapter.toggleEngine) return
-    const nextEngine: RenderEngine = current.info.renderEngine === 'libreoffice' ? 'builtin' : 'libreoffice'
-    try {
-      engineToggleBtn.disabled = true
-      loading.textContent = nextEngine === 'libreoffice' ? '正在切换至 LibreOffice 高保真模式…' : '正在切换至内置纯前端模式…'
-      loading.hidden = false
-      const prevPages = current.info.pages
-      const meta = await adapter.toggleEngine(nextEngine)
-      current.meta = meta
-      current.info = { ...current.info, renderEngine: meta.renderEngine, pageCount: meta.pageCount, pages: meta.pages }
-      const remapped = remapDocumentReview(
-        history.current,
-        prevPages,
-        meta.pages,
-        anchor => adapter.reanchorText?.(anchor) ?? null
-      )
-      history = new History(remapped)
-      loading.hidden = true
-      render()
-      changed(true)
-      toast(meta.renderEngine === 'libreoffice' ? '已切换为 LibreOffice 高保真模式' : '已切换为内置纯前端模式')
-    } catch (err) {
-      loading.hidden = true
-      toast('引擎切换失败 · ' + String(err instanceof Error ? err.message : err).slice(0, 120))
-    } finally {
-      engineToggleBtn.disabled = false
-    }
-  }, 'layers')
-  engineToggleBtn.className = 'engine-pill'
-  engineGroup.append(engineToggleBtn)
-  engineGroup.hidden = true
-
   const status = el('div', 'status'), file = el('span'), stats = el('small')
   status.append(file, stats)
 
@@ -342,7 +307,7 @@ export function mountEditorShell(options: ShellOptions) {
     if (sidebar.node.hidden) toggleSidebar(true)
   }, 'dockBottom')
   actions.append(findBtn, menu.save, menu.copy, clear, panel, dockToggle, menu.send)
-  toolbar.append(tools, controls, zoom, pageNav, engineGroup, status, actions)
+  toolbar.append(tools, controls, zoom, pageNav, status, actions)
 
   // --- Find Bar ---
   const findInput = el('input')
@@ -410,15 +375,6 @@ export function mountEditorShell(options: ShellOptions) {
     pageTotal.textContent = `/ ${info.pageCount}`
     prevPageBtn.disabled = currentPage <= 1
     nextPageBtn.disabled = currentPage >= info.pageCount
-
-    engineGroup.hidden = !meta.supportsEngineToggle
-    if (meta.supportsEngineToggle) {
-      const spanText = meta.renderEngine === 'libreoffice' ? '高保真 (LibreOffice)' : '内置渲染'
-      engineToggleBtn.lastChild && engineToggleBtn.lastChild.nodeType === Node.TEXT_NODE
-        ? (engineToggleBtn.lastChild.textContent = spanText)
-        : engineToggleBtn.append(document.createTextNode(spanText))
-      engineToggleBtn.title = meta.engineHint || '点击切换内置渲染 / LibreOffice 高保真模式'
-    }
 
     file.textContent = info.fileName || adapter.docKind.toUpperCase()
     file.title = info.filePath || file.textContent
@@ -664,12 +620,6 @@ export function mountEditorShell(options: ShellOptions) {
         }
       })
       .catch(() => {})
-
-    // Wait briefly (up to 180ms) for local path resolution before loading heavy office converters,
-    // so OfficeAdapter can pass local sourcePath directly without chunk-uploading bytes.
-    if (adapter.docKind === 'docx' || adapter.docKind === 'pptx') {
-      await Promise.race([resolved, new Promise(r => setTimeout(r, 180))])
-    }
 
     const meta = await adapter.load(source, {
       ...adapterCtx,

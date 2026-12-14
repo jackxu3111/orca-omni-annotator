@@ -2,8 +2,7 @@ export type Point = { x: number; y: number }
 export type Size = { width: number; height: number }
 
 export type DocKind = 'image' | 'markdown' | 'pdf' | 'docx' | 'pptx'
-export type RenderEngine = 'native' | 'builtin' | 'libreoffice'
-export type OfficeRenderPreference = 'auto' | 'builtin' | 'libreoffice'
+export type RenderEngine = 'native' | 'builtin'
 
 export type NormRect = { x: number; y: number; w: number; h: number }
 export type SourceRange = { startLine: number; endLine: number; heading?: string }
@@ -83,8 +82,6 @@ export type Settings = {
   exportDir: string
   maxExportFiles: number
   defaultSteerNow: boolean
-  officeRenderEngine: OfficeRenderPreference
-  libreofficePath: string
 }
 
 export type Target = { label: string } & (

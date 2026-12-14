@@ -29,6 +29,13 @@ button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(-
 :focus-visible { outline:2px solid var(--orca-ring); outline-offset:-2px }
 :where(.toolbar,.find-bar,.banner,aside,.popover,.manual) svg { width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; fill:none }
 .toolbar,.group,header,.banner,.edit-buttons,.popover label,.message,.find-bar,.page-nav { display:flex; align-items:center }
+/* The selection button sits above the scroll area inside .stage. The remaining
+   floating surfaces are body children, above main and the toolbar in either dock. */
+.toolbar,.find-bar,.banner { z-index:1 }
+.omni-selection-pill { z-index:900 }
+.popover { z-index:1000 }
+.manual { z-index:1100 }
+.toast { z-index:1200 }
 .toolbar {
   flex:none; height:43px; gap:8px; padding:0 10px; border-bottom:var(--line);
   background:var(--orca-card); color:var(--orca-card-foreground); overflow:auto hidden; scrollbar-width:none;
@@ -49,10 +56,6 @@ button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(-
   border-radius:var(--round); background:var(--orca-background); font:11px var(--mono); padding:0 3px;
 }
 .page-nav span { font:11px var(--mono); color:var(--dim); padding-inline:3px }
-.engine-pill {
-  height:24px; font-size:11px; padding:0 8px; border-radius:14px;
-  border:var(--line); background:var(--orca-muted); color:var(--orca-foreground);
-}
 .status { margin:0 6px; display:flex; flex:1; min-width:0; gap:9px; align-items:center; justify-content:center; overflow:hidden; white-space:nowrap }
 .status span,.target-label,.coord,h4 { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .status small { font-size:11px; color:var(--dim); flex:none }
@@ -68,19 +71,28 @@ button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(-
   border:1px solid var(--orca-input); border-radius:var(--round); background:var(--orca-background);
 }
 .find-count { font:11px var(--mono); color:var(--dim); min-width:44px }
-main { display:flex; flex:1; min-height:0; position:relative }
+main { display:flex; flex:1; min-height:0; position:relative; isolation:isolate; z-index:0 }
 main[data-dock=bottom] { flex-direction:column }
 .stage {
+  isolation:isolate; z-index:0;
   position:relative; flex:1; min-width:0; min-height:0; overflow:hidden; background-color:var(--orca-background);
   background-image:radial-gradient(color-mix(in srgb,var(--dim) 18%,transparent) .75px,transparent .9px);
   background-size:16px 16px;
 }
+.stage > canvas,.doc-scroll { position:relative; z-index:0 }
 .stage > canvas { display:block; width:100%; height:100%; touch-action:none; outline:none }
+/* While SendMenu is open, the stage receives the dismissing press before any
+   canvas, badge or link can capture it. Toolbar and sidebar remain interactive. */
+body:has(> .popover:not([hidden])) .stage::after { content:''; position:absolute; inset:0; z-index:1 }
+body:has(> .popover:not([hidden])) .omni-selection-pill { display:none }
 .doc-scroll {
+  isolation:isolate;
   width:100%; height:100%; overflow:auto; padding:20px; outline:none;
   display:flex; flex-direction:column; align-items:center; gap:18px;
   scrollbar-width:thin;
 }
+/* Keep renderer z-indices page-local, including the DOCX fallback wrapper. */
+.doc-page,.pptx-slide,.docx-builtin-wrap .docx-wrapper,.docx-builtin-wrap section.docx { isolation:isolate }
 .doc-page {
   position:relative; flex:none; background:#fff; color:#111;
   box-shadow:0 1px 4px rgba(0,0,0,.18), 0 0 0 1px rgba(0,0,0,.08);
@@ -93,10 +105,11 @@ main[data-dock=bottom] { flex-direction:column }
 }
 .doc-page canvas.pdf-page-canvas { display:block; width:100%; height:100%; pointer-events:none }
 .page-chip {
-  position:sticky; top:0; float:right; z-index:2; margin:6px; padding:1px 6px;
+  position:absolute; top:6px; right:6px; z-index:20; padding:1px 6px;
   font:10px var(--mono); border-radius:4px; background:rgba(25,26,33,.72); color:#fff; pointer-events:none;
 }
-.omni-overlay-layer { position:absolute; inset:0; pointer-events:none; z-index:5 }
+.omni-overlay-host,.omni-overlay-layer { position:absolute; inset:0; pointer-events:none }
+.omni-overlay-host { z-index:50 }
 .omni-text-highlights { position:absolute; inset:0; pointer-events:none }
 .omni-text-rect {
   position:absolute; background:rgba(255,189,50,.28); border-bottom:1.5px solid #ffbd32;
@@ -120,7 +133,7 @@ main[data-dock=bottom] { flex-direction:column }
 }
 .omni-visual-badge-hit:hover { background:rgba(84,225,255,.15) }
 .omni-selection-pill {
-  position:fixed; z-index:10; height:30px; padding:0 11px; border-radius:999px;
+  position:fixed; height:30px; padding:0 11px; border-radius:999px;
   background:var(--orca-primary); color:var(--orca-primary-foreground);
   box-shadow:0 6px 20px rgba(0,0,0,.28); font-size:12px; font-weight:600;
   border:1px solid color-mix(in srgb,#fff 20%,transparent);
@@ -187,7 +200,6 @@ main[data-dock=bottom] { flex-direction:column }
   box-shadow:0 2px 8px rgba(0,0,0,.22), 0 0 0 1px rgba(0,0,0,.08);
   border-radius:4px; overflow:hidden;
 }
-.pptx-slide > .page-chip { position:absolute; top:6px; right:6px; float:none; margin:0; z-index:20 }
 .pptx-slide-content { position:relative; z-index:0; isolation:isolate }
 
 .loading,.toast { position:absolute; left:50%; transform:translateX(-50%); text-align:center }
@@ -196,7 +208,7 @@ main[data-dock=bottom] { flex-direction:column }
   background:var(--orca-popover); color:var(--orca-popover-foreground); border:var(--line);
   border-radius:var(--round); box-shadow:0 8px 30px color-mix(in srgb,var(--orca-foreground) 13%,transparent);
 }
-.toast { bottom:18px; padding:8px 14px; pointer-events:none; max-width:90vw; width:max-content; overflow-wrap:anywhere; z-index:12 }
+.toast { bottom:18px; padding:8px 14px; pointer-events:none; max-width:90vw; width:max-content; overflow-wrap:anywhere }
 .resizer {
   position:relative; flex:none; width:1px; background:var(--orca-border); cursor:col-resize; z-index:2;
   touch-action:none; transition:background-color .12s;
@@ -212,9 +224,10 @@ main[data-dock=bottom] > .resizer::before { inset:-3px 0 }
 main[data-dock=bottom] > .resizer::after { inset:-1px 0 }
 body.resizing { cursor:col-resize }
 body.resizing:has(main[data-dock=bottom]) { cursor:row-resize }
-body.resizing * { pointer-events:none }
+body.resizing main,body.resizing main * { pointer-events:none }
 body.resizing .resizer { pointer-events:auto }
 aside {
+  z-index:1;
   width:min(var(--panel-w,clamp(286px,34%,330px)),calc(100% - 160px));
   display:flex; flex-direction:column; background:var(--orca-background); min-width:0; min-height:0; flex:none;
 }
@@ -290,7 +303,7 @@ main[data-dock=bottom] .preview canvas { max-height:66px; height:66px }
 .compose:has(textarea:placeholder-shown) button { opacity:.42 }
 .popover {
   position:fixed; top:46px; right:8px; width:min(352px,calc(100vw - 16px)); max-height:calc(100vh - 54px);
-  display:flex; flex-direction:column; overflow:hidden; z-index:11;
+  display:flex; flex-direction:column; overflow:hidden;
 }
 .popover header { padding:7px 9px 2px 13px; justify-content:space-between; font-size:13px }
 .popover label { gap:6px; padding:3px 13px 10px; color:var(--dim); cursor:pointer }
@@ -314,7 +327,7 @@ summary { cursor:pointer; border-radius:var(--round) }
 .spinner,.send.busy::before { content:''; width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation:spin .8s linear infinite }
 .send.busy svg { display:none }
 @keyframes spin { to { transform:rotate(360deg) } }
-.manual { position:fixed; top:20%; left:10%; width:80%; height:60%; max-height:none; z-index:12 }
+.manual { position:fixed; top:20%; left:10%; width:80%; height:60%; max-height:none }
 @media(max-width:690px) {
   .status { display:none }
   .toolbar { gap:4px; padding:0 5px }
