@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "omni-annotator",
   "name": "Omni Annotator",
-  "version": "0.1.0",
-  "description": "Universal file annotation plugin for Orca — box & pin annotations with multi-comment threads and one-click send to Orca Chat or Terminal agents. Currently supports images, with more file types planned.",
+  "version": "0.2.0",
+  "description": "Universal file annotation plugin for Orca — dual-mode text selection & visual box/pin annotations with comment threads and one-click send to Orca Chat or Terminal agents. Supports Images, Markdown, PDF, Word (.docx), and PowerPoint (.pptx).",
   "publisher": "jackxu3111",
   "author": {
     "name": "jackxu3111",
@@ -19,8 +19,8 @@
   "screenshots": [
     {
       "path": "media/screenshot-annotate.png",
-      "caption": "Draw numbered boxes and pins on images with multi-comment threads — 100% read-only without touching the original file.",
-      "alt": "Omni Annotator editor with numbered box and pin annotations on an image and threaded comments in the right sidebar"
+      "caption": "Highlight text or draw numbered boxes and pins across Images, Markdown, PDF, Word, and PowerPoint — 100% read-only.",
+      "alt": "Omni Annotator editor with numbered box and pin annotations alongside threaded comments in the right sidebar"
     }
   ],
   "engines": {
@@ -63,7 +63,53 @@
           ".bmp",
           ".avif"
         ],
-        "entry": "editor/main.ts",
+        "entry": "editor/image.html",
+        "priority": "default",
+        "contentKind": "bytes",
+        "frame": "isolated"
+      },
+      {
+        "id": "markdown-annotator",
+        "title": "Annotate",
+        "extensions": [
+          ".md",
+          ".markdown",
+          ".mdx"
+        ],
+        "entry": "editor/markdown.html",
+        "priority": "option",
+        "contentKind": "text",
+        "frame": "isolated"
+      },
+      {
+        "id": "pdf-annotator",
+        "title": "Annotate",
+        "extensions": [
+          ".pdf"
+        ],
+        "entry": "editor/pdf.html",
+        "priority": "default",
+        "contentKind": "bytes",
+        "frame": "isolated"
+      },
+      {
+        "id": "docx-annotator",
+        "title": "Annotate",
+        "extensions": [
+          ".docx"
+        ],
+        "entry": "editor/docx.html",
+        "priority": "default",
+        "contentKind": "bytes",
+        "frame": "isolated"
+      },
+      {
+        "id": "pptx-annotator",
+        "title": "Annotate",
+        "extensions": [
+          ".pptx"
+        ],
+        "entry": "editor/pptx.html",
         "priority": "default",
         "contentKind": "bytes",
         "frame": "isolated"
@@ -103,6 +149,28 @@
         "title": "Steer busy chat immediately (--now)",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "officeRenderEngine",
+        "title": "Word & PowerPoint render engine",
+        "type": "string",
+        "enum": [
+          "auto",
+          "builtin",
+          "libreoffice"
+        ],
+        "enumLabels": [
+          "Auto (LibreOffice when installed, built-in fallback)",
+          "Built-in offline renderer only",
+          "LibreOffice high-fidelity PDF mode"
+        ],
+        "default": "auto"
+      },
+      {
+        "key": "libreofficePath",
+        "title": "Custom LibreOffice (soffice) path (optional)",
+        "type": "string",
+        "default": ""
       }
     ]
   }

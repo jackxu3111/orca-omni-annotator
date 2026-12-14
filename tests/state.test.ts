@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import { addComment, addItem, blank, editComment, editGeometry, History, move, remap,
   removeComment, removeItem, resize, sent } from '../shared/state'
-import { outputSize, upload } from '../editor/export'
+import { outputSize, upload } from '../editor-src/core/export'
 import type { OrcaFrameApi } from 'orca/frame'
 
 const box = { kind: 'box' as const, x: 10, y: 20, w: 30, h: 40 }

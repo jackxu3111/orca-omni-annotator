@@ -1,12 +1,16 @@
 {
   "extends": "./.orca/types/tsconfig.json",
   "compilerOptions": {
+    "skipLibCheck": true,
     "typeRoots": [
       "./.orca/types",
       "./build/node_modules/@types",
       "./node_modules/@types"
     ],
     "paths": {
+      "markdown-it": [
+        "./build/node_modules/@types/markdown-it/index.d.ts"
+      ],
       "*": [
         "./build/node_modules/*",
         "./build/node_modules/@types/*",

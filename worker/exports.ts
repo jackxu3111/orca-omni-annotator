@@ -9,29 +9,40 @@ type Upload = {
   timer: NodeJS.Timeout; sourcePath?: string
 }
 
+const maxUploadBytes = 72 * 1024 ** 2
+const maxBinaryBytes = 50 * 1024 ** 2
+
 export class Uploads {
   private uploads = new Map<string, Upload>()
+  private binaries = new Map<string, Upload>()
   constructor(private files = fs) {}
 
-  begin(owner: string, fileName: string, byteLength: number, sourcePath?: string) {
-    if (!Number.isSafeInteger(byteLength) || byteLength <= 0 || byteLength > 72 * 1024 ** 2 ||
-        this.uploads.size >= 4) throw new Error('上传数据过大或并发过多')
+  private beginInto(
+    store: Map<string, Upload>,
+    maxBytes: number,
+    owner: string,
+    fileName: string,
+    byteLength: number,
+    sourcePath?: string
+  ) {
+    if (!Number.isSafeInteger(byteLength) || byteLength <= 0 || byteLength > maxBytes ||
+        store.size >= 4) throw new Error('上传数据过大或并发过多')
     const uploadId = randomUUID()
     const name = path.parse(fileName).name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 60) || 'Image'
-    const timer = setTimeout(() => this.uploads.delete(uploadId), 60000)
+    const timer = setTimeout(() => store.delete(uploadId), 60000)
     timer.unref()
-    this.uploads.set(uploadId, { owner, name, expected: byteLength, size: 0, parts: [], timer, sourcePath })
+    store.set(uploadId, { owner, name, expected: byteLength, size: 0, parts: [], timer, sourcePath })
     return { uploadId }
   }
 
-  private lookup(owner: string, id: string) {
-    const upload = this.uploads.get(id)
+  private lookupFrom(store: Map<string, Upload>, owner: string, id: string) {
+    const upload = store.get(id)
     if (!upload || upload.owner !== owner) throw new Error('上传已失效')
     return upload
   }
 
-  chunk(owner: string, id: string, index: number, data: string) {
-    const upload = this.lookup(owner, id)
+  private chunkInto(store: Map<string, Upload>, owner: string, id: string, index: number, data: string) {
+    const upload = this.lookupFrom(store, owner, id)
     if (index !== upload.parts.length || index >= 2048 || !data.length || data.length > 64 * 1024 ||
         data.length % 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(data)) throw new Error('上传分块无效')
     const bytes = Buffer.from(data, 'base64')
@@ -42,22 +53,42 @@ export class Uploads {
     return null
   }
 
-  private take(owner: string, id: string) {
-    const upload = this.lookup(owner, id)
+  private takeFrom(store: Map<string, Upload>, owner: string, id: string) {
+    const upload = this.lookupFrom(store, owner, id)
     clearTimeout(upload.timer)
-    this.uploads.delete(id)
+    store.delete(id)
     if (upload.size !== upload.expected) throw new Error('上传数据不完整')
     return upload
   }
 
+  begin(owner: string, fileName: string, byteLength: number, sourcePath?: string) {
+    return this.beginInto(this.uploads, maxUploadBytes, owner, fileName, byteLength, sourcePath)
+  }
+
+  chunk(owner: string, id: string, index: number, data: string) {
+    return this.chunkInto(this.uploads, owner, id, index, data)
+  }
+
+  beginBinary(owner: string, fileName: string, byteLength: number) {
+    return this.beginInto(this.binaries, maxBinaryBytes, owner, fileName, byteLength)
+  }
+
+  chunkBinary(owner: string, id: string, index: number, data: string) {
+    return this.chunkInto(this.binaries, owner, id, index, data)
+  }
+
+  takeBinary(owner: string, id: string): Buffer {
+    return Buffer.concat(this.takeFrom(this.binaries, owner, id).parts)
+  }
+
   read<T extends object>(owner: string, data: Transfer<T>): T {
     if (!('uploadId' in data)) return data
-    const upload = this.take(owner, data.uploadId)
+    const upload = this.takeFrom(this.uploads, owner, data.uploadId)
     return JSON.parse(Buffer.concat(upload.parts).toString('utf8'))
   }
 
   async finish(owner: string, id: string, settings: Partial<Settings>) {
-    const upload = this.take(owner, id)
+    const upload = this.takeFrom(this.uploads, owner, id)
     const png = Buffer.concat(upload.parts)
     if (png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('PNG 数据无效')
     const dir = settings.exportDir?.trim() || '/tmp/orca-omni-annotator'

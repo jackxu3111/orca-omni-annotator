@@ -1,5 +1,5 @@
 import type { OrcaFrameApi } from 'orca/frame'
-import { transfer } from '../editor/export'
+import { transfer } from '../editor-src/core/export'
 import { formatAnnotationPrompt } from '../shared/prompt'
 import { assert, mockHost, mountWorker, test, hostError } from 'orca/testing'
 import * as fs from 'node:fs/promises'

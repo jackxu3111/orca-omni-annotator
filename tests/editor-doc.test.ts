@@ -1,7 +1,7 @@
 import { assert, test, mockEditorHost } from 'orca/testing'
 import { createHash } from 'node:crypto'
-import { watchImage } from '../editor/sync'
-import { fallbackHash, detectMime } from '../editor/hash'
+import { watchImage } from '../editor-src/core/sync'
+import { fallbackHash, detectMime } from '../editor-src/core/hash'
 
 test('bytes are read only even on a writable tab, replay and identical writes are ignored', async () => {
   const bytes = new Uint8Array([71,73,70,56,57,97])

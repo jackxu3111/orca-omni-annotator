@@ -2,11 +2,12 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import * as fs from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { formatAnnotationPrompt } from '../shared/prompt'
-import type { SendRequest } from '../shared/protocol'
-import type { SavedReview, Settings } from '../shared/types'
+import { formatAnnotationPrompt, formatDocumentPrompt } from '../shared/prompt'
+import type { AnySendRequest, DocumentSendRequest, SendRequest } from '../shared/protocol'
+import type { AnnotatedPageRef, AnySavedReview, Settings } from '../shared/types'
 import { listTargets, resolvePath, type Cli } from './discovery'
 import { Uploads } from './exports'
+import { OfficeConverter } from './office'
 
 async function resolveOrcaBin() {
   if (process.env.ORCA_CLI_COMMAND) return process.env.ORCA_CLI_COMMAND
@@ -17,9 +18,9 @@ const run: Cli = async (args, timeout) => (await promisify(execFile)(
   await resolveOrcaBin(), args, { timeout, maxBuffer: 16 * 1024 ** 2, encoding: 'utf8' }
 )).stdout
 
-async function save(storage: OrcaWorkerApi['storage'], review: SavedReview) {
+async function save(storage: OrcaWorkerApi['storage'], review: AnySavedReview) {
   const hash = review.sha256
-  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('图片摘要无效')
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('文件摘要无效')
   const index = await storage.get('ann:recent')
   const recent = Array.isArray(index) ? index.filter((v): v is string => typeof v === 'string' && v !== hash) : []
   await storage.set('ann:hash:' + hash, review)
@@ -30,23 +31,36 @@ async function save(storage: OrcaWorkerApi['storage'], review: SavedReview) {
   return null
 }
 
-export function register(orca: OrcaWorkerApi, cli: Cli = run, files = fs) {
+let activeConverter: OfficeConverter | undefined
+
+export function register(
+  orca: OrcaWorkerApi,
+  cli: Cli = run,
+  files = fs,
+  converter = new OfficeConverter({ files })
+) {
   const uploads = new Uploads(files)
   const { panels, host } = orca
+  activeConverter = converter
+
   panels.handle('image.resolvePath', (query, { signal }) => resolvePath(host, query, signal, files))
+  panels.handle('file.resolvePath', (query, { signal }) => resolvePath(host, query, signal, files))
   panels.handle('targets.list', () => listTargets(host, cli))
 
   // A single queue across editor frames prevents concurrent index updates losing a hash.
   let writes: Promise<unknown> = Promise.resolve()
   panels.handle('annotations.save', (data, { panel }) => {
-    const review = uploads.read<SavedReview>(panel.id, data)
+    const review = uploads.read<AnySavedReview>(panel.id, data)
     const operation = writes.then(() => save(orca.storage, review))
     writes = operation.catch(() => {})
     return operation
   })
+
   panels.handle('export.begin', ({ fileName, byteLength, sourcePath }, { panel }) =>
     uploads.begin(panel.id, fileName, byteLength, sourcePath))
-  panels.handle('export.chunk', ({ uploadId, index, data }, { panel }) => uploads.chunk(panel.id, uploadId, index, data))
+  panels.handle('export.chunk', ({ uploadId, index, data }, { panel }) =>
+    uploads.chunk(panel.id, uploadId, index, data))
+
   let exports: Promise<unknown> = Promise.resolve()
   panels.handle('export.finish', ({ uploadId }, { panel }) => {
     const operation = exports.then(async () =>
@@ -55,12 +69,47 @@ export function register(orca: OrcaWorkerApi, cli: Cli = run, files = fs) {
     return operation
   })
 
+  panels.handle('transfer.begin', ({ fileName, byteLength }, { panel }) =>
+    uploads.beginBinary(panel.id, fileName, byteLength))
+  panels.handle('transfer.chunk', ({ uploadId, index, data }, { panel }) =>
+    uploads.chunkBinary(panel.id, uploadId, index, data))
+
+  panels.handle('office.detect', async () =>
+    converter.detect(await orca.settings.get() as Partial<Settings>))
+  panels.handle('office.convertToPdf', async (input, { panel }) => {
+    const uploaded = input.uploadId ? uploads.takeBinary(panel.id, input.uploadId) : undefined
+    return converter.convertToPdf(
+      panel.id,
+      input,
+      await orca.settings.get() as Partial<Settings>,
+      uploaded
+    )
+  })
+  panels.handle('office.readChunk', ({ jobId, index }, { panel }) =>
+    converter.readChunk(panel.id, jobId, index))
+
   panels.handle('annotations.send', async (data, { panel }) => {
-    const { target, annotatedImagePath, steerNow, payload } = uploads.read<SendRequest>(panel.id, data)
-    let prompt = formatAnnotationPrompt({ ...payload, annotatedImagePath })
+    const request = uploads.read<AnySendRequest>(panel.id, data)
+    const { target, steerNow } = request
+    let prompt: string
+    let annotatedPages: AnnotatedPageRef[]
+    let annotatedImagePath: string | undefined
+
+    if ('documentPayload' in request) {
+      const docRequest = request as DocumentSendRequest
+      prompt = formatDocumentPrompt(docRequest.documentPayload)
+      annotatedPages = docRequest.documentPayload.annotatedPages
+      annotatedImagePath = annotatedPages[0]?.imagePath
+    } else {
+      const legacy = request as SendRequest
+      prompt = formatAnnotationPrompt({ ...legacy.payload, annotatedImagePath: legacy.annotatedImagePath })
+      annotatedImagePath = legacy.annotatedImagePath
+      annotatedPages = [{ page: 1, label: '图片', imagePath: legacy.annotatedImagePath }]
+    }
+
     if (Buffer.byteLength(prompt) > 32 * 1024) {
       const file = await uploads.promptFile(prompt, await orca.settings.get() as Partial<Settings>)
-      prompt = '请先读取以下 Markdown 文件中的完整批注，再按其中的 PNG 路径和编号处理。\n' + file
+      prompt = '请先读取以下 Markdown 文件中的完整批注，再按其中的路径和编号处理。\n' + file
     }
     if (target.kind === 'chat') {
       const args = ['agent', 'send', 'orca_session_id:' + target.sessionId, prompt]
@@ -73,8 +122,19 @@ export function register(orca: OrcaWorkerApi, cli: Cli = run, files = fs) {
     }
     await orca.host.call('notifications.show', { title: 'Omni Annotator', body: '已发送至 ' + target.label })
       .catch(() => {})
-    return { ok: true as const, annotatedImagePath, prompt, targetLabel: target.label }
+    return {
+      ok: true as const,
+      ...(annotatedImagePath ? { annotatedImagePath } : {}),
+      annotatedPages,
+      prompt,
+      targetLabel: target.label
+    }
   })
+}
+
+export function deactivate() {
+  activeConverter?.dispose()
+  activeConverter = undefined
 }
 
 export default function activate(orca: OrcaWorkerApi) {

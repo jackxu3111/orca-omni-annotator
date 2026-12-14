@@ -2,12 +2,23 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { createHash } from 'node:crypto'
-import type { ImageQuery } from '../shared/protocol'
+import type { FileQuery } from '../shared/protocol'
 import type { LiveTarget, ResolvedPath, TargetList } from '../shared/types'
 
 type Host = OrcaWorkerApi['host']
 export type Cli = (args: string[], timeout: number) => Promise<string>
 const ignored = new Set(['.git', 'node_modules', '.orca', 'dist', 'build', '.next', '.venv', '__pycache__'])
+const defaultExtensions = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.avif'])
+
+function allowedExtensions(query: FileQuery): Set<string> {
+  if (!query.extensions?.length) return defaultExtensions
+  return new Set(
+    query.extensions
+      .map(ext => ext.trim().toLowerCase())
+      .filter(Boolean)
+      .map(ext => (ext.startsWith('.') ? ext : '.' + ext))
+  )
+}
 
 async function workspaces(host: Host) {
   const [context, list] = await Promise.all([
@@ -21,10 +32,17 @@ async function workspaces(host: Host) {
   return { context, rows, current, truncated: list.truncated }
 }
 
-export async function resolvePath(host: Host, query: ImageQuery, signal: AbortSignal,
-  files = fs): Promise<ResolvedPath | null> {
+export async function resolvePath(
+  host: Host,
+  query: FileQuery,
+  signal: AbortSignal,
+  files = fs
+): Promise<ResolvedPath | null> {
   const { current } = await workspaces(host)
   if (!current || (current.hostId !== 'local' && current.hostId !== null) || !path.isAbsolute(current.path)) return null
+  const exts = allowedExtensions(query)
+  const lfSha = query.textLfSha256
+  const sizeDelta = lfSha ? Math.max(1024, Math.ceil(query.byteLength * 0.15)) : 0
   const dirs = [current.path]
   const deadline = Date.now() + 2000
   let remaining = 15000
@@ -35,14 +53,37 @@ export async function resolvePath(host: Host, query: ImageQuery, signal: AbortSi
       if (signal.aborted || --remaining < 0 || Date.now() > deadline) return null
       const full = path.join(dirs[index], entry.name)
       if (entry.isDirectory() && !ignored.has(entry.name)) dirs.push(full)
-      if (!entry.isFile() || !/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(entry.name)) continue
+      if (!entry.isFile()) continue
+      const ext = path.extname(entry.name).toLowerCase()
+      if (!exts.has(ext)) continue
       try {
         const stat = await files.lstat(full)
-        if (!stat.isFile() || stat.size !== query.byteLength) continue
+        if (!stat.isFile()) continue
+        const exactSize = stat.size === query.byteLength
+        const nearTextSize = lfSha && Math.abs(stat.size - query.byteLength) <= sizeDelta
+        if (!exactSize && !nearTextSize) continue
         const bytes = await files.readFile(full, { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
-        if (createHash('sha256').update(bytes).digest('hex') === query.sha256) {
-          return { absolutePath: full, relativePath: path.relative(current.path, full),
-            workspaceId: current.id, workspacePath: current.path, workspaceName: current.name }
+        const hex = createHash('sha256').update(bytes).digest('hex')
+        if (hex === query.sha256) {
+          return {
+            absolutePath: full,
+            relativePath: path.relative(current.path, full),
+            workspaceId: current.id,
+            workspacePath: current.path,
+            workspaceName: current.name
+          }
+        }
+        if (lfSha) {
+          const normalized = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'), 'utf8')
+          if (createHash('sha256').update(normalized).digest('hex') === lfSha) {
+            return {
+              absolutePath: full,
+              relativePath: path.relative(current.path, full),
+              workspaceId: current.id,
+              workspacePath: current.path,
+              workspaceName: current.name
+            }
+          }
         }
       } catch { /* file removed, inaccessible, or scan budget expired */ }
     }

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { agentMark } from '../editor/agent-marks'
+import { agentMark } from '../editor-src/core/agent-marks'
 
 test('all built-in Orca agent IDs resolve to offline brand artwork', () => {
   const ids = `claude claude-agent-teams openclaude codex grok copilot opencode2 opencode

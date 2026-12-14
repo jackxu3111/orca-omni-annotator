@@ -1,17 +1,28 @@
-# Omni Annotator
+# Omni Annotator v0.2.0
 
-Universal file annotation plugin for [Orca](https://onorca.dev) (`jackxu3111.omni-annotator`) — draw numbered boxes and pins with multi-comment threads, and send structured visual feedback directly to Orca Chat or Terminal agents in one click.
-
-> **Current scope (v0.1.0):** Supports image files (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.avif`) via the **Annotate** custom editor. Animated images display as a static frame and export as a single PNG. Support for additional file types is planned.
+Universal file annotation for [Orca](https://onorca.dev) (`jackxu3111.omni-annotator`). Review documents with text highlights, visual boxes and pins, threaded comments, and one-click delivery to Orca Chat or Terminal agents.
 
 ![Omni Annotator](media/screenshot-annotate.png)
 
-## Features
+## Supported File Formats
 
-- **Box & Pin Annotations**: Draw numbered bounding boxes (`R`) or point pins (`P`), move or resize corners (`V`), and hold `Option` / `Alt` to nest annotations inside an existing box.
-- **Multi-Comment Threads & Global Notes**: Each `#N` card in the collapsible sidebar shows a cropped thumbnail, coordinates, and a full comment thread, alongside a top-level global note. Canvas and sidebar stay synced on hover and click.
-- **One-Click Send to Agents (`⌘⇧Enter`)**: Exports a high-resolution annotated PNG and sends a structured Markdown prompt—containing the original file path (when resolved locally), annotated PNG path, global note, exact pixel and percentage coordinates, and all comments—to active Orca Chat sessions (with optional `--now` busy steering) or Terminal agents, plus an export-and-copy fallback.
-- **100% Read-Only & Non-Destructive**: Original files are never modified and Git stays clean. Annotations persist in plugin-private storage keyed by the file's SHA-256 hash (up to 100 recent versions). If an image updates on disk, choose to start fresh or proportionally remap previous boxes for side-by-side review.
+| File type | Extensions | Annotate editor |
+| --- | --- | --- |
+| Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.avif` | **Default** |
+| PDF | `.pdf` | **Default** |
+| Word | `.docx` | **Default** — built-in zero-dependency viewer, with optional high-fidelity LibreOffice rendering |
+| PowerPoint | `.pptx` | **Default** — built-in slide renderer, with optional high-fidelity LibreOffice rendering |
+| Markdown | `.md`, `.markdown`, `.mdx` | **Optional** — Orca's native Markdown editor remains the default; switch to Annotate for dual-mode review with source line mapping |
+
+## Dual-Mode Annotation
+
+Annotate combines text selection highlights (`T`) with visual boxes (`R`) and pins (`P`) in a shared review, and lets you select, move, or resize markers (`V`). Hold `Option` / `Alt` to nest a marker inside an existing box.
+
+Text-only reviews send **zero screenshots**, saving export work, tokens, and latency. If a review contains visual boxes or pins, Annotate exports only the annotated pages or slides, with exact coordinates and extracted text included in the review prompt.
+
+Search documents with `⌘F`, navigate pages, and switch between **Built-in** and **LibreOffice High-Fidelity** rendering with one click for Word and PowerPoint documents.
+
+Annotations and comments are sent as a structured review to active Orca Chat sessions or Terminal agents, with an export-and-copy option.
 
 ## Installation
 
@@ -26,51 +37,51 @@ Universal file annotation plugin for [Orca](https://onorca.dev) (`jackxu3111.omn
 orca plugin install https://github.com/jackxu3111/orca-omni-annotator.git
 ```
 
-Open any supported image in Orca and switch to the **Annotate** view.
+Open a supported file in Orca and choose **Annotate**. For Markdown, Annotate is an optional editor; Orca's native Markdown editor remains the default.
 
 ## Keyboard Shortcuts
 
 | Action | Shortcut |
 | --- | --- |
-| Box tool (min 6×6 original px) | `R` |
+| Text selection highlight | `T` |
+| Box tool | `R` |
 | Pin tool | `P` |
-| Select / Move / Resize corners | `V` |
-| Nested box or pin inside an existing box | `Option` / `Alt` + Drag / Click |
-| Pan canvas | `Space` + Drag or Middle-click |
-| Zoom | Scroll / Trackpad / `⌘−` / `⌘+` |
-| Fit to window / 1:1 actual size | `⌘0` / `⌘1` |
-| Delete selected marker (auto-renumbers `#1, #2…`) | `Delete` / `Backspace` |
+| Select, move, or resize | `V` |
+| Nest a marker inside an existing box | `Option` / `Alt` + drag or click |
+| Find in document | `⌘F` |
 | Undo / Redo | `⌘Z` / `⇧⌘Z` |
-| Submit comment / New line / Return to canvas | `Enter` / `Shift+Enter` / `Esc` |
-| Open Send menu | `⌘⇧Enter` |
-
-*`Ctrl` is also supported on Windows and Linux.*
+| Fit / actual size / zoom in / zoom out | `⌘0` / `⌘1` / `⌘+` / `⌘−` |
+| Send review | `⌘⇧Enter` |
 
 ## Settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `afterSendBehavior` | `clear` | `clear` (undoable, like Markdown review) or `keep` (retain and mark as sent) |
-| `exportDir` | `/tmp/orca-omni-annotator` | Absolute path for exported annotated PNGs |
-| `maxExportFiles` | `50` | Maximum rotated PNGs kept in `exportDir` (range `5–500`) |
-| `defaultSteerNow` | `false` | Immediately steer busy Orca Chat sessions (`--now`) |
+| `afterSendBehavior` | `clear` | Clear sent annotations or keep and mark them as sent (`clear` / `keep`) |
+| `exportDir` | `/tmp/orca-omni-annotator` | Directory for exported annotated images and oversized review prompts |
+| `maxExportFiles` | `50` | Maximum rotated exported PNGs to keep (`5`–`500`) |
+| `defaultSteerNow` | `false` | Steer busy Orca Chat sessions immediately (`--now`) |
+| `officeRenderEngine` | `auto` | Office rendering preference: `auto`, `builtin`, or `libreoffice` |
+| `libreofficePath` | `""` | Optional path to the LibreOffice executable |
 
 ## Data, Privacy & Permissions
 
-- **Read-only source files**: The editor only reads bytes and never calls `document.applyEdit`. Uncommitted comment drafts are included when sending or copying; press `Enter` before closing a tab to save them.
-- **Local path resolution**: Because Orca byte documents do not expose file paths directly, the worker scans only the active local workspace (skipping common build/dependency folders and remote `ssh:` workspaces), matching file size before SHA-256. If unresolved after ~2s or 15,000 entries, the prompt omits the original path.
-- **Large reviews**: Prompts over 32 KiB are written to a private `omni-review-<uuid>.md` file in `exportDir`. The agent receives the path and must have local filesystem access. These files contain your comments and paths and remain until manually removed.
-- **Export rotation**: Rotation only removes timestamped `*-annotated.png` files generated by this plugin. Images longer than 4096px are scaled down for export while prompt coordinates remain in original image pixels.
-- **Terminal note**: Sending to a Terminal writes multiline text and presses Enter—ensure an interactive agent is running there rather than a raw shell.
-- **Permissions (`trusted-worker`)**: Runs in a local Node.js worker with your account permissions and requests 6 minimal capabilities: `workspace:read`, `agent:read`, `terminal:send`, `storage:own`, `settings:own`, and `notifications:show`. It never sends messages automatically without your explicit action.
+- **100% read-only:** The plugin never mutates original files; reviews are stored separately and Git stays clean.
+- **Review persistence:** Schema v2 reviews are keyed by document SHA-256, with backward compatibility for v0.1.0 image annotations. Recent reviews use an LRU capped at 100.
+- **On-demand exports:** Text-only reviews export no screenshots. Reviews with visual boxes or pins export only annotated pages or slides, including their paths, exact coordinates, extracted text, and comments.
+- **Office document safety:** Built-in `.docx` and `.pptx` ZIP readers limit archives to 50 MiB, 2,000 entries, 256 MiB total inflated data, and 32 MiB per XML part.
+- **Permissions:** The plugin retains the same six minimal capabilities: `workspace:read`, `agent:read`, `terminal:send`, `storage:own`, `settings:own`, and `notifications:show`. Sending to an agent happens only when you explicitly request it.
 
 ## Development & Verification
 
-Orca transpiles TypeScript directly with zero runtime dependencies and no build step. `npm ci` is only for dev type-checking; remove `node_modules/` afterward because Orca rejects symlinks and enforces a 50 MiB plugin size limit.
+Build the self-contained editor bundles with the dependencies in `build/`, then remove both dependency directories before Orca validation (Orca rejects symlinks inside the plugin directory):
 
 ```sh
-orca plugin types . --json
-npm ci && npx tsc -p . && rm -rf node_modules
+cd build
+npm ci
+node build.mjs
+cd ..
+rm -rf node_modules/ build/node_modules/
 orca plugin inspect . --json
 orca plugin validate . --json
 orca plugin check . --json
@@ -81,14 +92,40 @@ orca plugin test . --json
 
 ## 中文说明
 
-**Omni Annotator**（插件键 `jackxu3111.omni-annotator`）是面向 [Orca](https://onorca.dev) 的通用文件批注插件：支持在文件上框选/打点并撰写多条评论线程，一键将带编号标注图与精确坐标发送给 Orca 原生 Chat 或 Terminal 智能体。当前 `v0.1.0` 首发支持图片文件（PNG / JPEG / WebP / GIF / BMP / AVIF），后续计划扩展至更多文件类型。
+**Omni Annotator v0.2.0** 是 Orca 的通用文件批注插件，支持图片、PDF、Word、PowerPoint 与 Markdown。可在同一份评审中使用文本高亮和视觉框选/标点，并通过评论线程将结构化反馈发送给 Orca Chat 或 Terminal 智能体。
 
-### 核心用法
+### 支持的文件
 
-- **标注交互**：`R` 拖拽画框（最小 6×6 原图像素）、`P` 单击打点、`V` 选择移动与四角改尺寸；按住 `Option / Alt` 可在已有框内嵌套标注；滚轮缩放、空格/中键平移、`⌘0` 适配、`⌘1` 1:1、`Delete/Backspace` 删除并自动顺延重排 `#1, #2…`、`⌘Z / ⇧⌘Z` 撤销重做。
-- **评论与发送**：新建标记后自动聚焦右侧输入框（`Enter` 提交、`Shift+Enter` 换行、`Esc` 返回画布），支持全局说明与单条评论编辑/删除；点击纸飞机按钮或按 `⌘⇧Enter` 一键发给当前工作区活跃的 Chat（支持 `--now` 忙碌插队）或 Terminal 智能体，也支持仅导出标注图并复制指令。
-- **原图保护与隐私**：100% 只读不动原图、不污染 Git；批注按原图 SHA-256 保存在插件私有存储（最多保留最近 100 个版本），原图在磁盘更新后支持清空重来或按比例映射旧框位对比复核；导出 PNG 默认落盘 `/tmp/orca-omni-annotator` 并按上限自动轮转清理。
-- **安装方式**：在 Orca 的「设置 → 插件 → 添加市场」中添加社区市场 `https://github.com/stablyai/orca-community-plugins.git` 后搜索 **Omni Annotator** 安装，或直接运行 `orca plugin install https://github.com/jackxu3111/orca-omni-annotator.git`。
+| 类型 | 扩展名 | Annotate 编辑器 |
+| --- | --- | --- |
+| 图片 | `.png`、`.jpg`、`.jpeg`、`.webp`、`.gif`、`.bmp`、`.avif` | 默认 |
+| PDF | `.pdf` | 默认 |
+| Word | `.docx` | 默认；内置零依赖查看器，可选高保真 LibreOffice 渲染 |
+| PowerPoint | `.pptx` | 默认；内置幻灯片渲染器，可选高保真 LibreOffice 渲染 |
+| Markdown | `.md`、`.markdown`、`.mdx` | 可选；默认保留 Orca 原生 Markdown 编辑器，可随时切换到 Annotate 并映射源代码行号 |
+
+### 双模式批注
+
+- `T` 选择文本并高亮；`R` 绘制框；`P` 添加标点；`V` 选择、移动或调整标记大小。按住 `Option / Alt` 可在已有框内嵌套标记。
+- `⌘F` 搜索文档并导航页面；Word 和 PowerPoint 可一键切换 **Built-in** 与 **LibreOffice High-Fidelity** 渲染模式。
+- 纯文本评审不会导出截图；包含框或标点的评审只导出被标注的页面/幻灯片，并在提示中附带精确坐标与提取文本。
+- `⌘Z / ⇧⌘Z` 撤销/重做，`⌘0 / ⌘1 / ⌘+ / ⌘−` 调整视图，`⌘⇧Enter` 发送评审。
+
+### 数据与隐私
+
+插件 **100% 只读**，不会修改原始文件，Git 保持干净。Schema v2 按文档 SHA-256 保存评审，并兼容 v0.1.0 图片批注；最近评审最多保留 100 份。`.docx` / `.pptx` 内置 ZIP 读取器限制压缩包不超过 50 MiB、条目不超过 2,000、解压总量不超过 256 MiB，单个 XML 部件不超过 32 MiB。六项最小权限保持不变：`workspace:read`、`agent:read`、`terminal:send`、`storage:own`、`settings:own`、`notifications:show`。
+
+### 安装
+
+在 Orca「设置 → 插件 → 添加市场」中添加社区市场 `https://github.com/stablyai/orca-community-plugins.git` 后搜索 **Omni Annotator** 安装，或运行：
+
+```sh
+orca plugin install https://github.com/jackxu3111/orca-omni-annotator.git
+```
+
+### 开发与验证
+
+在 `build/` 中执行 `npm ci` 和 `node build.mjs` 构建编辑器；之后删除根目录和 `build/` 下的 `node_modules/`，再运行 `orca plugin validate . --json`、`orca plugin check . --json` 与 `orca plugin test . --json`。
 
 ## License
 
