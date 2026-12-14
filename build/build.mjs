@@ -85,6 +85,18 @@ const sharedPlugins = [
     }
   },
   {
+    name: 'pptx-renderer-csp',
+    setup(builder) {
+      builder.onLoad({ filter: /@aiden0z[\\/]pptx-renderer[\\/]dist[\\/].*\.js$/ }, ({ path: file }) => {
+        const code = readFileSync(file, 'utf8').replace(
+          /new Worker\([^)]+\)/g,
+          '(() => { throw new Error("Web Workers disabled by CSP"); })()'
+        )
+        return { contents: code, loader: 'js', resolveDir: path.dirname(file) }
+      })
+    }
+  },
+  {
     name: 'pdf-assets',
     setup(builder) {
       builder.onResolve({ filter: /^omni:pdf-assets$/ }, () => ({

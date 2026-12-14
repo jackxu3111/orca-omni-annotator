@@ -151,6 +151,20 @@ function collectCssText(rootNode?: ShadowRoot | Document): string {
 }
 
 function inlineCanvases(original: HTMLElement, clone: HTMLElement) {
+  const origImgs = original.querySelectorAll('img')
+  const cloneImgs = clone.querySelectorAll('img')
+  origImgs.forEach((orig, idx) => {
+    const target = cloneImgs[idx]
+    if (!target || !orig.src.startsWith('blob:')) return
+    if (!orig.complete || orig.naturalWidth <= 0 || orig.naturalHeight <= 0) return
+    try {
+      const c = document.createElement('canvas')
+      c.width = orig.naturalWidth
+      c.height = orig.naturalHeight
+      c.getContext('2d')?.drawImage(orig, 0, 0)
+      target.src = c.toDataURL('image/png')
+    } catch { /* ignore */ }
+  })
   const origCanvases = original.querySelectorAll('canvas')
   const cloneCanvases = clone.querySelectorAll('canvas')
   origCanvases.forEach((orig, idx) => {

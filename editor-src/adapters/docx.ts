@@ -1,7 +1,7 @@
 import { renderAsync } from 'docx-preview'
 import type { DocumentSource } from '../core/sync'
 import { ArchiveRejectedError, validateAndExtractOoxmlZip } from './ooxml-zip'
-import { OfficeAdapter } from './pptx'
+import { OfficeAdapter } from './office'
 
 function sanitize(wrap: HTMLElement) {
   wrap.querySelectorAll(

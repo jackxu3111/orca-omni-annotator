@@ -8,6 +8,7 @@ import { detectLibreOffice, OfficeConverter, type ExecRunner } from '../worker/o
 import {
   ARCHIVE_LIMITS, ArchiveRejectedError, validateAndExtractOoxmlZipWith, type ArchiveLimits
 } from '../shared/ooxml-zip-core'
+import { buildPptxFilesFromZip } from '../shared/pptx-files'
 
 function validateAndExtractOoxmlZip(bytes: Uint8Array, limits?: Partial<ArchiveLimits>) {
   return validateAndExtractOoxmlZipWith(bytes, (compressed, entry, maxAllowed) => {
@@ -513,5 +514,67 @@ test('validateAndExtractOoxmlZip enforces entry count and inflated byte limits a
   assert.throws(
     () => validateAndExtractOoxmlZip(markup, { maxMarkupPartBytes: 99 }),
     hasArchiveReason('too-large')
+  )
+})
+
+test('buildPptxFilesFromZip routes OOXML parts, decoded media paths, and rejects DOCTYPE', () => {
+  const fontBytes = new Uint8Array([1, 2, 3, 4])
+  const mediaBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+  const zip = makeZip([
+    { name: '[Content_Types].xml', data: '<Types/>' },
+    { name: 'ppt/presentation.xml', data: '<p:presentation/>' },
+    { name: 'ppt/_rels/presentation.xml.rels', data: '<Relationships/>' },
+    { name: 'ppt/tableStyles.xml', data: '<a:tblStyleLst/>' },
+    { name: 'ppt/slides/slide1.xml', data: '<p:sld/>' },
+    { name: 'ppt/slides/_rels/slide1.xml.rels', data: '<Relationships/>' },
+    { name: 'ppt/slideLayouts/slideLayout1.xml', data: '<p:sldLayout/>' },
+    { name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels', data: '<Relationships/>' },
+    { name: 'ppt/slideMasters/slideMaster1.xml', data: '<p:sldMaster/>' },
+    { name: 'ppt/slideMasters/_rels/slideMaster1.xml.rels', data: '<Relationships/>' },
+    { name: 'ppt/theme/theme1.xml', data: '<a:theme/>' },
+    { name: 'ppt/theme/themeOverride1.xml', data: '<a:themeOverride/>' },
+    { name: 'ppt/charts/chart1.xml', data: '<c:chartSpace/>' },
+    { name: 'ppt/charts/_rels/chart1.xml.rels', data: '<Relationships/>' },
+    { name: 'ppt/charts/style1.xml', data: '<cs:chartStyle/>' },
+    { name: 'ppt/charts/colors1.xml', data: '<cs:colorStyle/>' },
+    { name: 'ppt/diagrams/drawing1.xml', data: '<dsp:drawing/>' },
+    { name: 'ppt/media/my%20pic.png', data: mediaBytes },
+    { name: 'ppt/fonts/font1.fntdata', data: fontBytes }
+  ])
+  const files = buildPptxFilesFromZip(validateAndExtractOoxmlZip(zip))
+  assert.equal(files.contentTypes, '<Types/>')
+  assert.equal(files.presentation, '<p:presentation/>')
+  assert.equal(files.presentationRels, '<Relationships/>')
+  assert.equal(files.tableStyles, '<a:tblStyleLst/>')
+  assert.equal(files.slides.get('ppt/slides/slide1.xml'), '<p:sld/>')
+  assert.equal(files.slideRels.get('ppt/slides/_rels/slide1.xml.rels'), '<Relationships/>')
+  assert.equal(files.slideLayouts.get('ppt/slideLayouts/slideLayout1.xml'), '<p:sldLayout/>')
+  assert.equal(files.slideLayoutRels.get('ppt/slideLayouts/_rels/slideLayout1.xml.rels'), '<Relationships/>')
+  assert.equal(files.slideMasters.get('ppt/slideMasters/slideMaster1.xml'), '<p:sldMaster/>')
+  assert.equal(files.slideMasterRels.get('ppt/slideMasters/_rels/slideMaster1.xml.rels'), '<Relationships/>')
+  assert.equal(files.themes.get('ppt/theme/theme1.xml'), '<a:theme/>')
+  assert.equal(files.themeOverrides?.get('ppt/theme/themeOverride1.xml'), '<a:themeOverride/>')
+  assert.equal(files.charts.get('ppt/charts/chart1.xml'), '<c:chartSpace/>')
+  assert.equal(files.chartRels?.get('ppt/charts/_rels/chart1.xml.rels'), '<Relationships/>')
+  assert.equal(files.chartStyles.get('ppt/charts/style1.xml'), '<cs:chartStyle/>')
+  assert.equal(files.chartColors.get('ppt/charts/colors1.xml'), '<cs:colorStyle/>')
+  assert.equal(files.diagramDrawings.get('ppt/diagrams/drawing1.xml'), '<dsp:drawing/>')
+  assert.deepEqual(files.media.get('ppt/media/my%20pic.png'), mediaBytes)
+  assert.deepEqual(files.media.get('ppt/media/my pic.png'), mediaBytes)
+  assert.deepEqual(files.fonts?.get('ppt/fonts/font1.fntdata'), fontBytes)
+
+  const doctypeZip = makeZip([
+    { name: 'ppt/presentation.xml', data: '<p:presentation/>' },
+    { name: 'ppt/slides/slide1.xml', data: '<!DOCTYPE foo><p:sld/>' }
+  ])
+  assert.throws(
+    () => buildPptxFilesFromZip(validateAndExtractOoxmlZip(doctypeZip)),
+    hasArchiveReason('unsupported')
+  )
+
+  const missingSlides = makeZip([{ name: 'ppt/presentation.xml', data: '<p:presentation/>' }])
+  assert.throws(
+    () => buildPptxFilesFromZip(validateAndExtractOoxmlZip(missingSlides)),
+    hasArchiveReason('unsupported')
   )
 })

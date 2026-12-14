@@ -61,7 +61,7 @@ export function collectContainerTextWithOffsets(container: HTMLElement): {
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement
-      if (!parent || parent.closest('.omni-overlay-layer, .omni-selection-pill, script, style')) {
+      if (!parent || parent.closest('.omni-overlay-layer, .omni-selection-pill, .page-chip, script, style, defs, title, desc')) {
         return NodeFilter.FILTER_REJECT
       }
       return NodeFilter.FILTER_ACCEPT

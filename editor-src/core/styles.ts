@@ -27,7 +27,7 @@ button:disabled { opacity:.35; cursor:default }
 button[aria-pressed=true] { background:var(--orca-secondary); color:var(--orca-secondary-foreground); box-shadow:inset 0 0 0 1px var(--orca-border) }
 button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(--orca-destructive-foreground); background:var(--orca-destructive) }
 :focus-visible { outline:2px solid var(--orca-ring); outline-offset:-2px }
-svg { width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; fill:none }
+:where(.toolbar,.find-bar,.banner,aside,.popover,.manual) svg { width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; fill:none }
 .toolbar,.group,header,.banner,.edit-buttons,.popover label,.message,.find-bar,.page-nav { display:flex; align-items:center }
 .toolbar {
   flex:none; height:43px; gap:8px; padding:0 10px; border-bottom:var(--line);
@@ -186,9 +186,8 @@ main { display:flex; flex:1; min-height:0; position:relative }
   box-shadow:0 2px 8px rgba(0,0,0,.22), 0 0 0 1px rgba(0,0,0,.08);
   border-radius:4px; overflow:hidden;
 }
-.pptx-slide-el { position:absolute; overflow:hidden; box-sizing:border-box }
-.pptx-slide-text { width:100%; height:100%; display:flex; flex-direction:column; overflow:hidden; white-space:pre-wrap; overflow-wrap:break-word }
-.pptx-slide-p { margin:0 }
+.pptx-slide > .page-chip { position:absolute; top:6px; right:6px; float:none; margin:0; z-index:20 }
+.pptx-slide-content { position:relative; z-index:0; isolation:isolate }
 
 .loading,.toast { position:absolute; left:50%; transform:translateX(-50%); text-align:center }
 .loading { top:46%; color:var(--dim) }
