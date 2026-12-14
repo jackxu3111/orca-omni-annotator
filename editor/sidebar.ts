@@ -1,0 +1,185 @@
+import { addComment, editComment, removeComment, removeItem } from '../shared/state'
+import type { Review, Item, Comment } from '../shared/types'
+import type { Bitmap } from './hash'
+import { thumbnail } from './export'
+import { button, el, field, grow, icon } from './ui'
+
+type Actions = {
+  get(): Review
+  commit(next: Review, merge?: boolean): void
+  select(id: string): void
+  hover(id: string): void
+}
+type Card = {
+  node: HTMLElement; item: Item; input: HTMLTextAreaElement; badge: HTMLElement
+  edit?: { id: string; input: HTMLTextAreaElement }
+}
+
+export class Sidebar {
+  readonly node = el('aside')
+  private note = field('对整张图的要求…')
+  private list = el('section', 'list')
+  private cards = new Map<string, Card>()
+  private bitmap?: Bitmap
+  private merge = false
+
+  constructor(private actions: Actions) {
+    const top = el('div', 'note')
+    top.append(el('strong', '', '全局说明'), this.note)
+    this.note.oninput = () => {
+      this.actions.commit({ ...actions.get(), globalNote: this.note.value }, this.merge)
+      this.merge = true
+    }
+    this.note.onblur = () => { this.merge = false }
+    const empty = el('div', 'empty')
+    const art = el('div', 'art')
+    art.append(icon('box'), icon('pin'))
+    empty.append(art, el('strong', '', '在图上标出需要修改的位置'),
+      el('div', '', '拖拽画框 (R) · 点选打点 (P)'), el('div', '', '空格拖动画布 · ⌘⇧Enter 发送'))
+    this.node.append(top, this.list, empty)
+  }
+
+  sync(bitmap: Bitmap) {
+    if (this.bitmap !== bitmap) {
+      this.bitmap = bitmap
+      this.list.replaceChildren()
+      this.cards.clear()
+    }
+    const { items, globalNote } = this.actions.get()
+    if (globalNote !== this.note.value) {
+      this.note.value = globalNote
+      this.merge = false
+      grow(this.note)
+    }
+    const ids = new Set(items.map(i => i.id))
+    for (const [id, card] of this.cards) if (!ids.has(id)) {
+      card.node.remove()
+      this.cards.delete(id)
+    }
+    items.forEach((item, i) => {
+      const old = this.cards.get(item.id)
+      const card = old?.item === item ? old : this.makeCard(item, old?.input.value)
+      if (old && card !== old) old.node.replaceWith(card.node)
+      if (this.list.children[i] !== card.node) this.list.insertBefore(card.node, this.list.children[i] || null)
+      card.badge.textContent = '#' + (i + 1)
+      this.cards.set(item.id, card)
+      if (card !== old && card.input.value) grow(card.input)
+    })
+  }
+
+  highlight(selected: string, hover: string) {
+    for (const [id, { node }] of this.cards) {
+      node.classList.toggle('selected', id === selected)
+      node.classList.toggle('hover', id === hover)
+    }
+  }
+  reveal(id: string, focus = false) {
+    const card = this.cards.get(id)
+    if (!card || this.node.hidden) return
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    card.node.scrollIntoView({ behavior: reduced || focus ? 'instant' : 'smooth', block: 'nearest' })
+    if (focus) {
+      card.input.scrollIntoView({ block: 'nearest' })
+      card.input.focus({ preventScroll: true })
+    }
+  }
+  open() {
+    this.node.hidden = false
+    grow(this.note)
+    this.node.querySelectorAll('article textarea').forEach(input => grow(input as HTMLTextAreaElement))
+  }
+  get hasDrafts() {
+    return Array.from(this.cards.values()).some(card => !!card.input.value.trim() || !!card.edit)
+  }
+  // Include text already typed when the user sends via shortcut without pressing Enter first.
+  flushDrafts() {
+    let next = this.actions.get()
+    for (const [id, card] of this.cards) {
+      if (card.edit) next = editComment(next, id, card.edit.id, card.edit.input.value)
+      if (card.input.value.trim()) {
+        next = addComment(next, id, card.input.value)
+        card.input.value = ''
+      }
+    }
+    if (next !== this.actions.get()) this.actions.commit(next)
+  }
+  private makeCard(item: Item, draft = '') {
+    const { actions } = this, id = item.id
+    const node = el('article')
+    const head = el('header')
+    const badge = el('b', 'badge')
+    const box = item.kind === 'box'
+    const coords = item.x + ',' + item.y + (box ? ' · ' + item.w + '×' + item.h : '')
+    const readout = el('span', 'coord', coords)
+    readout.title = coords
+    head.append(badge, el('span', 'kind', box ? 'Box' : 'Pin'), readout)
+    if (item.sentAt) head.append(el('span', 'sent', '已发送'))
+    const del = button('删除区域', () => actions.commit(removeItem(actions.get(), id)), 'trash')
+    del.className = 'danger'
+    head.append(del)
+    const preview = el('div', 'preview')
+    preview.append(thumbnail(this.bitmap!, item))
+    node.append(head, preview)
+    const input = field('添加批注…', draft)
+    const card: Card = { node, item, input, badge }
+    for (const comment of item.comments) this.comment(card, comment)
+    const submit = () => {
+      if (!input.value.trim()) return
+      const next = addComment(actions.get(), id, input.value)
+      input.value = ''
+      actions.commit(next)
+      this.reveal(id, true)
+    }
+    input.onkeydown = e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.isComposing) {
+        e.preventDefault()
+        submit()
+      }
+    }
+    const compose = el('div', 'compose')
+    compose.append(input, button('添加批注 · Enter', submit, 'enter'))
+    node.append(compose)
+    node.onpointerenter = () => actions.hover(id)
+    node.onpointerleave = () => actions.hover('')
+    node.onpointerdown = e => { if (!(e.target as Element).closest('button')) actions.select(id) }
+    input.onfocus = () => actions.select(id)
+    return card
+  }
+
+  private comment(card: Card, comment: Comment) {
+    const id = card.item.id
+    const { actions } = this
+    const row = el('div', 'comment')
+    const tools = el('div', 'comment-tools')
+    const text = el('p', '', comment.text)
+    const edit = () => {
+      if (card.edit) { card.edit.input.focus(); return }
+      const input = field('编辑批注', comment.text)
+      card.edit = { id: comment.id, input }
+      const save = () => {
+        if (!input.value.trim()) return
+        actions.commit(editComment(actions.get(), id, comment.id, input.value))
+      }
+      const cancel = () => {
+        card.edit = undefined
+        row.replaceChildren(text, tools)
+      }
+      const buttons = el('div', 'edit-buttons')
+      buttons.append(button('取消', cancel), button('保存', save))
+      row.replaceChildren(input, buttons)
+      grow(input)
+      input.focus()
+      input.onkeydown = e => {
+        if (e.key === 'Escape') { e.stopPropagation(); cancel() }
+        if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault()
+          save()
+        }
+      }
+    }
+    tools.append(button('编辑批注', edit, 'edit'), button('删除批注', () =>
+      actions.commit(removeComment(actions.get(), id, comment.id)), 'trash'))
+    row.append(text, tools)
+    card.node.append(row)
+  }
+}

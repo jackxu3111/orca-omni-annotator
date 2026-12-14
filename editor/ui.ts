@@ -1,0 +1,109 @@
+import { agentMark } from './agent-marks'
+
+const icons = {
+  box: 'M4 4h16v16H4z',
+  pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 0-6 0 3 3 0 0 0 6 0',
+  select: 'M4 3l16 9-7 1 4 7-3 1-4-7-5 5z',
+  undo: 'M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',
+  redo: 'm15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2',
+  minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
+  save: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+  trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7',
+  panel: 'M3 4h18v16H3zM15 4v16',
+  send: 'M21.5 2.5 10 14M21.5 2.5l-7 19-4.5-7.5-7.5-4.5z',
+  edit: 'm4 16 12-12 4 4L8 20l-5 1zM14 6l4 4',
+  refresh: 'M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M3 14l2 4a8.5 8.5 0 0 0 15-3',
+  terminal: 'M4 6l6 6-6 6m8 0h8',
+  chat: 'M4 4h16v13H9l-5 4zM8 9h8m-8 4h5',
+  close: 'M5 5l14 14M5 19 19 5',
+  enter: 'M20 5v10H4l5-5m-5 5 5 5',
+  check: 'M4 12l5 5L20 6'
+}
+export type Icon = keyof typeof icons
+export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') {
+  const node = document.createElement(tag)
+  node.className = cls
+  if (text) node.textContent = text
+  return node
+}
+export function icon(name: Icon) {
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('aria-hidden', 'true')
+  const path = document.createElementNS(ns, 'path')
+  path.setAttribute('d', icons[name])
+  svg.append(path)
+  return svg
+}
+
+let gradientId = 0
+
+export function agentLogo(agent = '', fallback: Icon = 'chat') {
+  const { brand, mark } = agentMark(agent)
+  if (!mark) {
+    const node = icon(brand === 'terminal' ? 'terminal' : fallback)
+    node.classList.add('agent-logo')
+    return node
+  }
+  if (typeof mark === 'string') {
+    const img = el('img', 'agent-logo')
+    img.alt = ''
+    img.src = mark
+    return img
+  }
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(ns, 'svg')
+  svg.classList.add('agent-logo', 'brand', brand)
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('viewBox', mark.viewBox)
+  if (mark.evenOdd) svg.setAttribute('fill-rule', 'evenodd')
+  let fill = 'currentColor'
+  if (brand === 'omp') {
+    const gradient = document.createElementNS(ns, 'linearGradient')
+    gradient.id = 'omp-' + ++gradientId
+    gradient.setAttribute('y2', '100%')
+    const colors = ['oklch(0.7 0.24 340)', 'oklch(0.62 0.21 295)', 'oklch(0.81 0.14 200)']
+    colors.forEach((color, i) => {
+      const stop = document.createElementNS(ns, 'stop')
+      stop.setAttribute('offset', String(i / 2))
+      stop.setAttribute('stop-color', color)
+      gradient.append(stop)
+    })
+    svg.append(gradient)
+    fill = 'url(#' + gradient.id + ')'
+  }
+  mark.paths.forEach((d, i) => {
+    const path = document.createElementNS(ns, 'path')
+    path.setAttribute('d', d)
+    path.setAttribute('fill', mark.fills?.[i] ?? fill)
+    if (mark.transform) path.setAttribute('transform', mark.transform)
+    if (brand === 'opencode' && i === 0) path.setAttribute('fill-opacity', '0.28')
+    svg.append(path)
+  })
+  return svg
+}
+
+export function button(title: string, action: () => void, name?: Icon) {
+  const btn = el('button')
+  btn.title = title
+  btn.setAttribute('aria-label', title)
+  btn.onclick = action
+  if (name) btn.append(icon(name))
+  else btn.textContent = title
+  return btn
+}
+export function grow(input: HTMLTextAreaElement) {
+  input.style.height = 'auto'
+  input.style.height = input.scrollHeight + 2 + 'px'
+}
+export function field(label: string, value = '') {
+  const input = el('textarea')
+  input.rows = 1
+  input.placeholder = label
+  input.setAttribute('aria-label', label)
+  input.value = value
+  input.addEventListener('input', () => grow(input))
+  return input
+}
