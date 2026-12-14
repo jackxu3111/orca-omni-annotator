@@ -71,6 +71,15 @@ const sharedPlugins = [
           /new Worker\(workerSrc,\s*\{\s*type:\s*"module"\s*\}\)/g,
           '(() => { throw new Error("Web Workers disabled by CSP"); })()'
         )
+        // Eliminate core-js bare Function() probes inside pdfjs legacy bundles so orca plugin check has 0 CSP warnings.
+        code = code.replace(
+          /Function\(['"]return require\(["']\s*\+\s*([a-zA-Z_$][\w$]*)\s*\+\s*['"]\)['"]\)\(\)/g,
+          'undefined'
+        )
+        code = code.replace(
+          /Function\(["']return this["']\)\(\)/g,
+          'globalThis'
+        )
         return { contents: code, loader: 'js', resolveDir: path.dirname(file) }
       })
     }
