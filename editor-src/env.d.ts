@@ -1,5 +1,3 @@
-/// <reference types="orca/frame" />
-
 declare module 'omni:pdf-assets' {
   export const pdfAssetsBase64: string
 }
