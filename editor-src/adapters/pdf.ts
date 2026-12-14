@@ -251,6 +251,12 @@ export class PdfAdapter implements DocumentAdapter {
     if (!view || view.rendered) return
     const version = this.renderVersion
     const promise = (async () => {
+      if (view.renderTask) {
+        view.renderTask.cancel()
+        await view.renderTask.promise.catch(() => {})
+        view.renderTask = undefined
+      }
+      if (version !== this.renderVersion) return
       const dpr = window.devicePixelRatio || 1
       const viewport = view.page.getViewport({ scale: this.scale })
       const backingViewport = view.page.getViewport({ scale: this.scale * dpr })
@@ -269,7 +275,11 @@ export class PdfAdapter implements DocumentAdapter {
       if (!context) throw new Error('无法创建 PDF 页面画布')
       const task = view.page.render({ canvasContext: context, viewport: backingViewport })
       view.renderTask = task
-      await task.promise
+      try {
+        await task.promise
+      } finally {
+        if (view.renderTask === task) view.renderTask = undefined
+      }
       if (version !== this.renderVersion) return
 
       const textLayer = new TextLayer({
@@ -308,7 +318,6 @@ export class PdfAdapter implements DocumentAdapter {
     this.clearFindMarks()
     for (const page of this.pages) {
       page.renderTask?.cancel()
-      page.renderTask = undefined
       page.textLayer?.cancel()
       page.textLayer = undefined
       page.rendered = false

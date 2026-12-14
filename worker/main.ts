@@ -107,9 +107,23 @@ export function register(
       annotatedPages = [{ page: 1, label: '图片', imagePath: legacy.annotatedImagePath }]
     }
 
-    if (Buffer.byteLength(prompt) > 32 * 1024) {
+    let responsePages: AnnotatedPageRef[] | undefined = annotatedPages
+    const buildResponse = (p: string, pages: AnnotatedPageRef[] | undefined) => ({
+      ok: true as const,
+      ...(annotatedImagePath ? { annotatedImagePath } : {}),
+      ...(pages ? { annotatedPages: pages } : {}),
+      prompt: p,
+      targetLabel: target.label
+    })
+    if (
+      Buffer.byteLength(prompt) > 32 * 1024 ||
+      Buffer.byteLength(JSON.stringify(buildResponse(prompt, responsePages))) > 56 * 1024
+    ) {
       const file = await uploads.promptFile(prompt, await orca.settings.get() as Partial<Settings>)
       prompt = '请先读取以下 Markdown 文件中的完整批注，再按其中的路径和编号处理。\n' + file
+      if (Buffer.byteLength(JSON.stringify(buildResponse(prompt, responsePages))) > 56 * 1024) {
+        responsePages = undefined
+      }
     }
     if (target.kind === 'chat') {
       const args = ['agent', 'send', 'orca_session_id:' + target.sessionId, prompt]
@@ -122,13 +136,7 @@ export function register(
     }
     await orca.host.call('notifications.show', { title: 'Omni Annotator', body: '已发送至 ' + target.label })
       .catch(() => {})
-    return {
-      ok: true as const,
-      ...(annotatedImagePath ? { annotatedImagePath } : {}),
-      annotatedPages,
-      prompt,
-      targetLabel: target.label
-    }
+    return buildResponse(prompt, responsePages)
   })
 }
 

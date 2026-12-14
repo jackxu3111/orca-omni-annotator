@@ -464,6 +464,9 @@ export function mountEditorShell(options: ShellOptions) {
   stage.addEventListener('pointerup', () => {
     window.setTimeout(checkTextSelection, 10)
   })
+  stage.addEventListener('keyup', () => {
+    window.setTimeout(checkTextSelection, 10)
+  })
   document.addEventListener('selectionchange', () => {
     const sel = window.getSelection()
     if (!sel || sel.isCollapsed) hideSelectionPill()
@@ -521,20 +524,27 @@ export function mountEditorShell(options: ShellOptions) {
     }
     let resolvedFilePath: string | undefined
     let resolvedFileName: string | undefined
+    let docInfo: DocumentInfo | undefined
     const resolved = orca.plugin.request('file.resolvePath', query)
       .then(res => {
         if (!res) return
         resolvedFilePath = res.absolutePath
         resolvedFileName = res.relativePath.split(/[\\/]/).pop()
-        if (current?.info.sha256 === source.sha256) {
-          current.info.filePath = resolvedFilePath
-          current.info.fileName = resolvedFileName || current.info.fileName
+        if (docInfo) {
+          docInfo.filePath = resolvedFilePath
+          docInfo.fileName = resolvedFileName || docInfo.fileName
+        }
+        if (current?.info === docInfo || current?.info.sha256 === source.sha256) {
+          if (current) {
+            current.info.filePath = resolvedFilePath
+            current.info.fileName = resolvedFileName || current.info.fileName
+          }
           render()
         }
       })
       .catch(() => {})
 
-    // Wait briefly (up to 150ms) for local path resolution before loading heavy office converters,
+    // Wait briefly (up to 180ms) for local path resolution before loading heavy office converters,
     // so OfficeAdapter can pass local sourcePath directly without chunk-uploading bytes.
     if (adapter.docKind === 'docx' || adapter.docKind === 'pptx') {
       await Promise.race([resolved, new Promise(r => setTimeout(r, 180))])
@@ -542,8 +552,8 @@ export function mountEditorShell(options: ShellOptions) {
 
     const meta = await adapter.load(source, {
       ...adapterCtx,
-      getFilePath: () => resolvedFilePath ?? current?.info.filePath,
-      getFileName: () => resolvedFileName ?? current?.info.fileName
+      getFilePath: () => resolvedFilePath ?? docInfo?.filePath ?? current?.info.filePath,
+      getFileName: () => resolvedFileName ?? docInfo?.fileName ?? current?.info.fileName
     })
 
     const info: DocumentInfo = {
@@ -556,12 +566,15 @@ export function mountEditorShell(options: ShellOptions) {
       renderEngine: meta.renderEngine,
       ...(meta.pages[0] ? { width: meta.pages[0].width, height: meta.pages[0].height } : {})
     }
+    docInfo = info
 
     await saving
     const rawSaved = await orca.storage.get('ann:hash:' + source.sha256).catch(() => {
       toast('无法读取已保存的批注')
       return null
     })
+    info.filePath = resolvedFilePath ?? info.filePath
+    info.fileName = resolvedFileName ?? info.fileName
     const migrated = migrateSavedReview(rawSaved)
     const saved: Review = migrated && migrated.sha256 === source.sha256
       ? {

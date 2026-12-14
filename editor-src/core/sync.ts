@@ -42,7 +42,7 @@ export async function watchDocument(
         const bytes = encoder.encode(text).buffer as ArrayBuffer
         const next = await sha256(bytes)
         if (hash === next) return
-        const lf = text.replace(/\r\n/g, '\n')
+        const lf = text.replace(/\r\n?/g, '\n')
         const textLfSha256 = lf === text ? next : await sha256(encoder.encode(lf).buffer as ArrayBuffer)
         await load({ kind: 'text', text, bytes, sha256: next, textLfSha256, fileType: doc.fileType }, !!hash)
         hash = next

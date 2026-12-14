@@ -320,6 +320,40 @@ test('OfficeConverter rejects invalid sha256 and relative exportDir before runni
   })
 })
 
+test('OfficeConverter rejects converted PDFs exceeding maxPdfBytes and cleans up temp directories', async () => {
+  await withTempDir(async root => {
+    const exportDir = path.join(root, 'exports')
+    const sha = '5'.repeat(64)
+    const created: string[] = []
+    const runner: ExecRunner = async (_bin, args) => {
+      if (args.includes('--version')) return { stdout: 'LibreOffice 24.8.4.2\n', stderr: '' }
+      const outDir = args[args.indexOf('--outdir') + 1]
+      const inputPath = args[args.length - 1]
+      const output = path.join(outDir, path.basename(inputPath, path.extname(inputPath)) + '.pdf')
+      await fs.writeFile(output, makePdf(2048))
+      return { stdout: '', stderr: '' }
+    }
+    const converter = new OfficeConverter({
+      runner,
+      files: makeFiles(created, ['/mock/soffice']),
+      maxPdfBytes: 1024
+    })
+    try {
+      await assert.rejects(converter.convertToPdf(
+        'owner-too-big',
+        { sha256: sha, fileType: 'pptx' },
+        { exportDir, libreofficePath: '/mock/soffice' },
+        Buffer.from('fake pptx payload')
+      ))
+      assert.ok(created.length >= 1)
+      for (const dir of created) await assert.rejects(fs.stat(dir))
+      await assert.rejects(fs.stat(path.join(exportDir, 'cache', sha + '.pdf')))
+    } finally {
+      converter.dispose()
+    }
+  })
+})
+
 // Pure Node ZIP builder so the test suite has no build/node_modules dependency.
 const crcTable = new Uint32Array(256).map((_, index) => {
   let value = index

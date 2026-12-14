@@ -7,7 +7,7 @@ function sanitize(wrap: HTMLElement) {
   wrap.querySelectorAll(
     'script,iframe,object,embed,form,input,button,textarea,select,link,meta,base,foreignObject,animate,set'
   ).forEach(node => node.remove())
-  const unsafeCss = /@import|url\((?!\s*['"]?(?:data:|#))/i
+  const unsafeCss = /@import|url\((?!\s*['"]?(?:data:|#))|\\[0-9a-f]{1,6}/i
   for (const node of Array.from(wrap.querySelectorAll('*'))) {
     if (node.localName === 'style' && unsafeCss.test(node.textContent || '')) {
       node.remove()

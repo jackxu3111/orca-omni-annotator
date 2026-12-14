@@ -42,7 +42,8 @@ export async function resolvePath(
   if (!current || (current.hostId !== 'local' && current.hostId !== null) || !path.isAbsolute(current.path)) return null
   const exts = allowedExtensions(query)
   const lfSha = query.textLfSha256
-  const sizeDelta = lfSha ? Math.max(1024, Math.ceil(query.byteLength * 0.15)) : 0
+  const minTextSize = lfSha ? Math.floor(query.byteLength * 0.5) : query.byteLength
+  const maxTextSize = lfSha ? Math.min(4 * 1024 * 1024, query.byteLength * 2 + 1024) : query.byteLength
   const dirs = [current.path]
   const deadline = Date.now() + 2000
   let remaining = 15000
@@ -60,7 +61,7 @@ export async function resolvePath(
         const stat = await files.lstat(full)
         if (!stat.isFile()) continue
         const exactSize = stat.size === query.byteLength
-        const nearTextSize = lfSha && Math.abs(stat.size - query.byteLength) <= sizeDelta
+        const nearTextSize = !!lfSha && stat.size >= minTextSize && stat.size <= maxTextSize
         if (!exactSize && !nearTextSize) continue
         const bytes = await files.readFile(full, { signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) })
         const hex = createHash('sha256').update(bytes).digest('hex')
@@ -74,7 +75,7 @@ export async function resolvePath(
           }
         }
         if (lfSha) {
-          const normalized = Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n'), 'utf8')
+          const normalized = Buffer.from(bytes.toString('utf8').replace(/\r\n?/g, '\n'), 'utf8')
           if (createHash('sha256').update(normalized).digest('hex') === lfSha) {
             return {
               absolutePath: full,

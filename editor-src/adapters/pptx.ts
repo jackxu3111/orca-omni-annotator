@@ -37,6 +37,9 @@ async function convert({ source, ctx }: OfficeLoad, fileType: OfficeKind) {
   const { jobId, byteLength, chunkCount } = await orca.plugin.request('office.convertToPdf', {
     sha256: source.sha256, fileType, ...location
   })
+  if (!Number.isSafeInteger(byteLength) || byteLength <= 0 || byteLength > 100 * 1024 * 1024) {
+    throw new Error('转换后的 PDF 体积无效或超过 100 MiB 上限')
+  }
   const pdf = new Uint8Array(byteLength)
   let offset = 0
   for (let index = 0; index < chunkCount; index++) {

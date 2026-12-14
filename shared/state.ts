@@ -96,10 +96,11 @@ export function remapDocumentReview(
   const items: Item[] = prev.items.map((item): Item => {
     const { sentAt, orphaned, ...rest } = item
     if (rest.kind === 'text') {
+      const { sourceRange: _oldRange, ...base } = rest
       const found = reanchorText?.(rest)
-      if (!found) return { ...rest, orphaned: true }
+      if (!found) return { ...base, orphaned: true }
       return {
-        ...rest,
+        ...base,
         page: found.page,
         rects: found.rects,
         ...(found.sourceRange ? { sourceRange: found.sourceRange } : {})

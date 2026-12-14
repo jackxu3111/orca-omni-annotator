@@ -73,7 +73,7 @@ const sharedPlugins = [
         )
         // Eliminate core-js bare Function() probes inside pdfjs legacy bundles so orca plugin check has 0 CSP warnings.
         code = code.replace(
-          /Function\(['"]return require\(["']\s*\+\s*([a-zA-Z_$][\w$]*)\s*\+\s*['"]\)['"]\)\(\)/g,
+          /Function\('return require\("' \+ [a-zA-Z_$][\w$]* \+ '"\) '\)\(\)|Function\('return require\("' \+ [a-zA-Z_$][\w$]* \+ '"\)'\)\(\)/g,
           'undefined'
         )
         code = code.replace(
@@ -136,8 +136,8 @@ for (const item of selected) {
   if (/<\/script/i.test(js)) {
     throw new Error(`${item.id}: bundle contains closing </script tag`)
   }
-  if (/\beval\s*\(|new Function\s*\(/.test(js)) {
-    throw new Error(`${item.id}: bundle contains eval() or new Function() which Orca CSP forbids`)
+  if (/\beval\s*\(|(?:\bnew\s+)?\bFunction\s*\(/.test(js)) {
+    throw new Error(`${item.id}: bundle contains eval() or Function() which Orca CSP forbids`)
   }
   if (/\bnew Worker\s*\(/.test(js)) {
     throw new Error(`${item.id}: bundle contains new Worker() which Orca CSP forbids`)

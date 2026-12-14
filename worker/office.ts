@@ -58,6 +58,7 @@ export class OfficeConverter {
   private readonly maxConcurrent: number
   private readonly cacheLimit: number
   private readonly timeoutMs: number
+  private readonly maxPdfBytes: number
   private active = 0
   private waiting: (() => void)[] = []
   private jobs = new Map<string, Job>()
@@ -71,12 +72,14 @@ export class OfficeConverter {
     maxConcurrent?: number
     cacheLimit?: number
     timeoutMs?: number
+    maxPdfBytes?: number
   } = {}) {
     this.files = opts.files ?? fs
     this.runner = opts.runner ?? run
     this.maxConcurrent = Math.max(1, Math.floor(opts.maxConcurrent ?? 2))
     this.cacheLimit = Math.max(0, Math.floor(opts.cacheLimit ?? 20))
     this.timeoutMs = opts.timeoutMs ?? 30000
+    this.maxPdfBytes = Math.max(1024, Math.floor(opts.maxPdfBytes ?? 100 * 1024 * 1024))
   }
 
   detect(settings: Partial<Settings> = {}) {
@@ -98,9 +101,9 @@ export class OfficeConverter {
 
   private async cachedPdf(file: string) {
     const stat = await this.files.lstat(file).catch(() => null)
-    if (!stat?.isFile()) return
+    if (!stat?.isFile() || stat.size <= 0 || stat.size > this.maxPdfBytes) return
     const pdf = await this.files.readFile(file).catch(() => null)
-    if (!pdf || !isPdf(pdf)) return
+    if (!pdf || !isPdf(pdf) || pdf.byteLength > this.maxPdfBytes) return
     return pdf
   }
 
@@ -148,8 +151,11 @@ export class OfficeConverter {
       ], { timeout: this.timeoutMs })
       const output = (await this.files.readdir(outDir)).find(name => /\.pdf$/i.test(name))
       if (!output) throw new Error('LibreOffice 未生成 PDF，请确认文件未加密且未损坏')
-      const pdf = await this.files.readFile(path.join(outDir, output))
-      if (!isPdf(pdf)) throw new Error('LibreOffice 输出的 PDF 无效')
+      const pdfFile = path.join(outDir, output)
+      const stat = await this.files.stat(pdfFile)
+      if (stat.size > this.maxPdfBytes) throw new Error('LibreOffice 转换后的 PDF 超过体积上限')
+      const pdf = await this.files.readFile(pdfFile)
+      if (!isPdf(pdf) || pdf.byteLength > this.maxPdfBytes) throw new Error('LibreOffice 输出的 PDF 无效')
       return pdf
     } finally {
       await this.files.rm(tmpDir, { recursive: true, force: true })
