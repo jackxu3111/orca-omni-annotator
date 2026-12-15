@@ -112,7 +112,10 @@ function enrichVisual(element: HTMLElement, anchor: VisualAnchor): VisualAnchor 
       r.left < right && r.right > left && r.top < bottom && r.bottom > top
     )) text.push(node.data)
   }
-  return { ...anchor, extractedText: text.join(' ').replace(/\s+/g, ' ').trim() || undefined }
+  const extractedText = text.join(' ').replace(/\s+/g, ' ').trim()
+  if (extractedText) return { ...anchor, extractedText }
+  const { extractedText: _drop, ...clean } = anchor
+  return clean
 }
 
 class BuiltinPages {

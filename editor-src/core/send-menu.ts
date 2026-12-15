@@ -3,6 +3,7 @@ import type {
   AnnotatedPageRef,
   DocumentInfo,
   DocumentPromptInput,
+  InstalledAgent,
   LiveTarget,
   Review,
   Target,
@@ -10,6 +11,7 @@ import type {
 } from '../../shared/types'
 import type { DocumentAdapter } from './adapter'
 import { transfer, upload } from './export'
+import { describeLauncher, formatSendButtonLabel, formatTargetMeta, groupLaunchers, menuTooltipPosition } from './send-menu-format'
 import { agentLogo, button, el, icon } from './ui'
 
 export type DocumentSnapshot = {
@@ -22,116 +24,342 @@ export type DocumentSnapshot = {
 type Actions = {
   snapshot(): DocumentSnapshot
   delivered(snapshot: DocumentSnapshot, label: string, keep: boolean): void
+  clear(): void
   toast(message: string): void
 }
 
 export class SendMenu {
-  readonly send = button('发送给 Agent', () => this.toggle(), 'send')
+  readonly send = button('发送批注', () => this.toggle(), 'send')
   readonly copy = button('复制批注指令', () => this.run('copy'), 'copy')
   readonly save = button('导出标注 PNG', () => this.run('save'), 'save')
   private pop = el('div', 'popover')
-  private list = el('div', 'targets')
+  private header = el('div', 'menu-header')
+  private refreshBtn = button('刷新目标', () => void this.refresh(), 'refresh')
+  private body = el('div', 'popover-body')
+  private footer = el('div', 'menu-footer')
+  private tooltip = el('div', 'menu-tooltip')
+  private copyBtn: HTMLButtonElement
+  private clearBtn: HTMLButtonElement
   private now = el('input')
-  private count = el('span')
+  private sendLabel = el('span', 'send-label', '发送批注')
+  private sendShort = el('span', 'send-short', '发送')
   private busy = false
   private ready = false
+  private hasClearable = false
   private generation = 0
+  private tooltipTimer: number | undefined
+  private tooltipScrollTop = 0
 
   constructor(private actions: Actions) {
     this.send.className = 'send'
-    this.send.append(this.count)
+    const chevron = icon('chevronDown')
+    chevron.classList.add('send-chevron')
+    this.send.append(this.sendLabel, this.sendShort, chevron)
     this.send.setAttribute('aria-haspopup', 'dialog')
     this.send.setAttribute('aria-expanded', 'false')
+
     this.pop.hidden = true
     this.pop.setAttribute('role', 'dialog')
-    this.pop.setAttribute('aria-label', '发送到 Agent')
-    const head = el('header')
-    head.append(el('strong', '', '发送到 Agent'), button('刷新目标', () => this.refresh(), 'refresh'))
-    const label = el('label')
+    this.pop.setAttribute('aria-label', '发送批注')
     this.now.type = 'checkbox'
-    label.append(this.now, '忙碌时立即插队 (--now)')
-    const footer = button('仅复制批注指令（按需导出 PNG）', () => this.run('copy'))
-    footer.prepend(icon('copy'))
-    this.pop.append(head, label, this.list, footer)
-    document.body.append(this.pop)
-    document.addEventListener('pointerdown', e => {
-      if (this.pop.hidden) return
-      if (!this.pop.contains(e.target as Node) && !this.send.contains(e.target as Node)) this.close()
-    })
+
+    this.refreshBtn.className = 'menu-refresh'
+    this.header.append(el('span', '', '发送批注至'), this.refreshBtn)
+
+    this.tooltip.hidden = true
+    this.tooltip.setAttribute('role', 'tooltip')
+
+    this.copyBtn = button('复制批注', () => this.run('copy'), 'copy')
+    this.copyBtn.className = 'menu-action'
+    this.copyBtn.title = '复制结构化批注指令（按需导出 PNG）'
+    this.copyBtn.replaceChildren(icon('copy'), el('span', '', '复制批注'))
+
+    this.clearBtn = button('清除批注…', () => {
+      if (this.clearBtn.disabled) return
+      this.close()
+      this.actions.clear()
+    }, 'trash')
+    this.clearBtn.className = 'menu-action danger-text'
+    this.clearBtn.title = '清除全部批注 · 可按 ⌘Z 撤销'
+    this.clearBtn.replaceChildren(icon('trash'), el('span', '', '清除批注…'))
+
+    this.footer.append(this.copyBtn, this.clearBtn)
+    this.pop.append(this.header, this.body, this.footer)
+    document.body.append(this.pop, this.tooltip)
+    this.pop.addEventListener('keydown', e => this.navigate(e))
+    window.addEventListener('blur', () => this.hideTooltip())
+    window.addEventListener('resize', () => this.hideTooltip())
+    this.body.addEventListener('scroll', () => {
+      // scrollIntoView can dispatch after the newly focused row has shown its tip.
+      if (this.body.scrollTop !== this.tooltipScrollTop) this.hideTooltip()
+    }, { passive: true })
+    const closeOutside = (e: Event) => {
+      if (this.pop.hidden || !(e.target instanceof Node)) return
+      if (!this.pop.contains(e.target) && !this.send.contains(e.target)) this.close()
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('focusin', closeOutside)
+    // Consume Escape before the editor's document shortcuts cancel a selection or search.
+    document.addEventListener('keydown', e => {
+      if (this.pop.hidden || e.isComposing || e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      this.close()
+      this.send.focus({ preventScroll: true })
+    }, true)
     if (!orca.files?.saveAs) this.save.title = '当前环境不支持另存为 PNG'
-    this.update([], false)
+    this.update([], false, false)
   }
 
-  update(items: Review['items'], ready: boolean) {
+  private syncControls() {
+    this.send.disabled = this.copy.disabled = this.copyBtn.disabled = this.busy || !this.ready
+    this.save.disabled = this.busy || !this.ready || !orca.files?.saveAs
+    this.clearBtn.disabled = this.busy || !this.ready || !this.hasClearable
+  }
+
+  update(items: Review['items'], ready: boolean, hasGlobalNote = false) {
     this.ready = ready
+    this.hasClearable = items.length > 0 || hasGlobalNote
     const pending = items.filter(i => !i.sentAt).length
-    this.count.textContent = String(pending)
-    this.count.hidden = pending === 0
-    this.send.title = pending ? '发送给 Agent (' + pending + ') · ⌘⇧Enter' : '发送给 Agent · ⌘⇧Enter'
+    const { text, shortText } = formatSendButtonLabel(pending, items.length, hasGlobalNote)
+    this.sendLabel.textContent = text
+    this.sendShort.textContent = shortText
+    this.send.title = `${text} · ⌘⇧Enter`
     this.send.setAttribute('aria-label', this.send.title)
-    this.send.disabled = this.copy.disabled = this.busy || !ready
-    this.save.disabled = this.busy || !ready || !orca.files?.saveAs
+    this.syncControls()
   }
 
   close() {
+    this.hideTooltip()
     this.pop.hidden = true
     this.send.setAttribute('aria-expanded', 'false')
+  }
+
+  private navigate(e: KeyboardEvent) {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+    const active = e.target
+    if (!(active instanceof HTMLElement)) return
+    // Keep native Space/Enter activation without triggering canvas shortcuts.
+    e.stopPropagation()
+    const row = active.closest('.launcher-item')
+    let next: HTMLElement | null | undefined
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      next = row?.querySelector<HTMLElement>(e.key === 'ArrowLeft' ? '.launcher-main' : '.launcher-alt')
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const rows = Array.from(this.pop.querySelectorAll<HTMLElement>(
+        'button:enabled:not(.launcher-alt, details:not([open]) *), input:enabled, summary'
+      ))
+      const current = row?.querySelector<HTMLElement>('.launcher-main') ?? active
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      next = rows[(rows.indexOf(current) + step + rows.length) % rows.length]
+    }
+    if (next) {
+      e.preventDefault()
+      next.scrollIntoView({ block: 'nearest' })
+      next.focus({ preventScroll: true })
+    }
+  }
+
+  private positionTooltip(anchor: HTMLElement) {
+    const { left, top } = menuTooltipPosition(anchor.getBoundingClientRect(), this.tooltip.getBoundingClientRect(), {
+      width: window.innerWidth, height: window.innerHeight
+    })
+    this.tooltip.style.left = `${left}px`
+    this.tooltip.style.top = `${top}px`
+  }
+
+  private showTooltip(anchor: HTMLElement, text: string, immediate = false) {
+    clearTimeout(this.tooltipTimer)
+    this.tooltipScrollTop = this.body.scrollTop
+    const showNow = () => {
+      if (this.pop.hidden || !anchor.isConnected) return
+      this.tooltip.textContent = text
+      this.tooltip.hidden = false
+      this.positionTooltip(anchor)
+    }
+    if (immediate) {
+      showNow()
+    } else {
+      this.tooltip.hidden = true
+      this.tooltipTimer = window.setTimeout(showNow, 180)
+    }
+  }
+
+  private hideTooltip() {
+    clearTimeout(this.tooltipTimer)
+    this.tooltipTimer = undefined
+    this.tooltip.hidden = true
   }
 
   toggle() {
     if (this.send.disabled) return
-    if (!this.pop.hidden) { this.close(); return }
+    if (!this.pop.hidden) { this.close(); this.send.focus(); return }
     this.pop.hidden = false
     this.send.setAttribute('aria-expanded', 'true')
+    this.refreshBtn.focus({ preventScroll: true })
     this.now.disabled = true
-    orca.settings.get('defaultSteerNow').then(v => { this.now.checked = v === true })
-      .catch(() => { this.now.checked = false }).finally(() => { this.now.disabled = false })
-    this.refresh()
+    const steerReady = orca.settings.get('defaultSteerNow')
+      .then(v => { this.now.checked = v === true })
+      .catch(() => { this.now.checked = false })
+      .finally(() => { this.now.disabled = false })
+    void this.refresh(steerReady)
   }
 
-  private async refresh() {
+  private sectionHead(title: string) {
+    const head = el('div', 'menu-section-head')
+    head.append(el('span', '', title))
+    return head
+  }
+
+  private async refresh(steerReady: Promise<void> = Promise.resolve()) {
+    this.hideTooltip()
     const generation = ++this.generation
     const loading = el('div', 'message', '获取发送目标…')
     loading.prepend(el('span', 'spinner'))
-    this.list.replaceChildren(loading)
+    this.body.replaceChildren(loading)
     try {
-      const { targets, warning } = await orca.plugin.request('targets.list')
+      const [{ targets, launchers = [], currentWorkspaceSelector, warning }] = await Promise.all([
+        orca.plugin.request('targets.list'),
+        steerReady
+      ])
       if (generation !== this.generation) return
-      const local = targets.filter(t => t.current), others = targets.filter(t => !t.current)
-      this.list.replaceChildren(el('h4', '', '当前工作区'))
-      if (!local.length) this.list.append(el('div', 'message', '暂无可用的 Chat 或终端'))
-      local.forEach(t => this.list.append(this.row(t)))
-      if (others.length) {
-        const details = el('details')
-        details.append(el('summary', '', '其他工作区 (' + others.length + ')'))
-        let group: string | undefined
-        for (const t of others) {
-          if (t.workspaceId !== group) {
-            group = t.workspaceId
-            details.append(el('h4', '', [t.repo, t.workspace].filter(Boolean).join(' / ')))
-          }
-          details.append(this.row(t))
+
+      const sections: HTMLElement[] = []
+      const local = targets.filter(t => t.current)
+      const others = targets.filter(t => !t.current)
+      const hasWorkingChat = targets.some(t => t.kind === 'chat' && t.state === 'working')
+      const showTargetSection =
+        local.length > 0 || others.length > 0 || hasWorkingChat || this.now.checked || !!warning || launchers.length === 0
+
+      if (showTargetSection) {
+        const targetSection = el('section', 'menu-section')
+        if (local.length) {
+          local.forEach(t => targetSection.append(this.targetRow(t)))
+        } else if (others.length === 0 && launchers.length === 0) {
+          targetSection.append(el('div', 'menu-empty', '暂无可用的发送目标'))
         }
-        this.list.append(details)
+
+        if (hasWorkingChat || this.now.checked) {
+          const steer = el('label', 'steer-row')
+          steer.append(this.now, el('span', '', '忙碌时立即插队 (--now)'))
+          targetSection.append(steer)
+        }
+
+        if (others.length) {
+          const details = el('details', 'other-workspaces')
+          details.append(el('summary', '', `其他工作区 (${others.length})`))
+          let group: string | undefined
+          for (const t of others) {
+            if (t.workspaceId !== group) {
+              group = t.workspaceId
+              const heading = el('h4', '', [t.repo, t.workspace].filter(Boolean).join(' / ') || '其他工作区')
+              heading.title = heading.textContent ?? ''
+              details.append(heading)
+            }
+            details.append(this.targetRow(t))
+          }
+          targetSection.append(details)
+        }
+
+        if (warning) targetSection.append(el('small', 'menu-hint', warning))
+        sections.push(targetSection)
       }
-      if (targets.some(t => t.kind === 'terminal')) {
-        this.list.append(el('small', '', '终端会直接输入并回车，请确认目标正在运行 Agent。'))
+
+      if (launchers.length) {
+        const launcherSection = el('section', 'menu-section')
+        launcherSection.append(this.sectionHead('新智能体'))
+        const { chat, cli } = groupLaunchers(launchers)
+        chat.forEach(agent => launcherSection.append(this.launcherRow(agent, currentWorkspaceSelector)))
+        if (chat.length && cli.length) launcherSection.append(el('div', 'menu-subdivider'))
+        cli.forEach(agent => launcherSection.append(this.launcherRow(agent, currentWorkspaceSelector)))
+        sections.push(launcherSection)
       }
-      if (warning) this.list.append(el('small', '', warning))
+
+      this.body.replaceChildren(...sections)
     } catch {
-      if (generation === this.generation) this.list.replaceChildren(el('div', 'message', '无法获取目标，请刷新重试'))
+      if (generation !== this.generation) return
+      const errSection = el('section', 'menu-section')
+      errSection.append(el('div', 'message', '无法获取目标，请刷新重试'))
+      this.body.replaceChildren(errSection)
     }
   }
 
-  private row(target: LiveTarget) {
-    const btn = button(target.label, () => this.run(target))
-    btn.replaceChildren(agentLogo(target.agent, target.kind))
-    const dot = el('i', 'dot')
-    dot.dataset.state = target.state || 'idle'
-    dot.title = dot.dataset.state
-    btn.title = [target.label, target.state, target.workspace, target.kind === 'terminal' ? target.terminalId : 'Chat'].join(' · ')
-    btn.append(el('span', 'target-label', target.label), dot)
+  private targetRow(target: LiveTarget) {
+    const dest: Target = target.kind === 'chat'
+      ? { kind: 'chat', sessionId: target.sessionId, label: target.label }
+      : target.kind === 'terminal'
+        ? { kind: 'terminal', terminalId: target.terminalId, label: target.label }
+        : target
+    const btn = button(target.label, () => this.run(dest))
+    btn.className = 'target-row'
+    const state = target.state || 'idle'
+    const status = el('span', 'target-status')
+    status.dataset.state = state
+    if (state === 'done') status.append(icon('checkCircle'))
+    else if (state === 'working') status.append(el('span', 'status-spin'))
+    else if (state === 'waiting' || state === 'blocked') status.append(el('span', 'status-warn'))
+    else status.append(el('span', 'status-idle'))
+
+    const logo = agentLogo(target.agent, target.kind === 'terminal' ? 'terminal' : 'chat')
+    const info = el('span', 'target-info')
+    const meta = formatTargetMeta(target)
+    info.append(el('span', 'target-title', target.label), el('span', 'target-meta', meta))
+    btn.title = [target.label, meta, target.workspace].filter(Boolean).join(' · ')
+    btn.setAttribute('aria-label', btn.title)
+    btn.replaceChildren(status, logo, info)
     return btn
+  }
+
+  private launcherRow(agent: InstalledAgent, workspaceSelector?: string) {
+    const desc = describeLauncher(agent)
+    const row = el('div', 'launcher-item')
+    row.dataset.surface = agent.surface
+
+    const main = el('button', 'launcher-main')
+    main.type = 'button'
+    main.setAttribute('aria-label', desc.primaryTooltip)
+    main.onclick = () => this.run({
+      kind: 'new',
+      agent: agent.id,
+      surface: desc.primarySurface,
+      ...(workspaceSelector ? { workspaceSelector } : {}),
+      label: desc.primaryLabel
+    })
+    const logo = agentLogo(agent.id, agent.surface === 'chat' ? 'chat' : 'terminal')
+    const name = el('span', 'launcher-name', agent.name)
+    if (agent.surface === 'cli') {
+      main.append(logo, name, el('span', 'launcher-tag', '（CLI）'))
+    } else {
+      main.append(logo, name)
+    }
+
+    const alt = el('button', 'launcher-alt')
+    alt.type = 'button'
+    alt.setAttribute('aria-label', desc.altTooltip)
+    alt.append(icon(agent.surface === 'chat' ? 'terminalBox' : 'chatBubble'))
+    alt.onclick = e => {
+      e.stopPropagation()
+      this.run({
+        kind: 'new',
+        agent: agent.id,
+        surface: desc.altSurface,
+        ...(workspaceSelector ? { workspaceSelector } : {}),
+        label: desc.altLabel
+      })
+    }
+    for (const [control, text] of [[main, desc.primaryTooltip], [alt, desc.altTooltip]] as const) {
+      control.addEventListener('pointerenter', e => {
+        const withinRow = e.relatedTarget instanceof Node && row.contains(e.relatedTarget)
+        this.showTooltip(row, text, withinRow || control === alt)
+      })
+      control.addEventListener('pointerleave', () => this.hideTooltip())
+      control.addEventListener('focus', () => {
+        if (control.matches(':focus-visible')) this.showTooltip(row, text, true)
+      })
+      control.addEventListener('blur', () => this.hideTooltip())
+    }
+    row.append(main, alt)
+    return row
   }
 
   private async clipboard(prompt: string) {
@@ -169,7 +397,7 @@ export class SendMenu {
     this.busy = true
     const snapshot = this.actions.snapshot()
     const { review, info, adapter } = snapshot
-    this.update(review.items, true)
+    this.update(review.items, true, !!review.globalNote.trim())
     this.send.classList.add('busy')
     try {
       const byPage = this.groupVisualPages(review)
@@ -211,7 +439,7 @@ export class SendMenu {
       const documentPayload: DocumentPromptInput = {
         docKind: info.docKind,
         renderEngine: info.renderEngine,
-        fileName: info.fileName,
+        ...(info.fileName ? { fileName: info.fileName } : {}),
         ...(info.filePath ? { filePath: info.filePath } : {}),
         pageCount: info.pageCount,
         pages: info.pages,
@@ -235,14 +463,15 @@ export class SendMenu {
       })
       const result = await orca.plugin.request('annotations.send', request)
       this.actions.delivered(snapshot, result.targetLabel, behavior === 'keep')
-      this.actions.toast('已发送至 ' + result.targetLabel)
+      this.actions.toast(destination.kind === 'new'
+        ? `已启动 ${result.targetLabel} 并发送批注`
+        : '已发送至 ' + result.targetLabel)
     } catch (error) {
       this.actions.toast('操作失败 · ' + String(error instanceof Error ? error.message : error).slice(0, 160))
     } finally {
       this.busy = false
       this.send.classList.remove('busy')
-      this.send.disabled = this.copy.disabled = !this.ready
-      this.save.disabled = !this.ready || !orca.files?.saveAs
+      this.syncControls()
     }
   }
 }

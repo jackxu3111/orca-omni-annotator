@@ -77,24 +77,171 @@ test('exports join ordered chunks, avoid collisions and rotate only generated PN
   await worker.deactivate()
 }))
 
-test('discovers chat and terminal agents with current workspace first, CLI failures are recoverable', async () => {
+test('discovers chat, terminal, and installed agents with current workspace first; CLI failures are recoverable', async () => {
+  const cliCalls: string[][] = []
   const worker = await mount({}, async (args, timeout) => {
-    assert.deepEqual(args, ['agent', 'list', '--json'])
+    cliCalls.push(args)
     assert.equal(timeout, 4000)
+    if (args[1] === 'list') {
+      assert.deepEqual(args, ['agent', 'list', '--json'])
+      return JSON.stringify({ ok: true, result: { agents: [
+        { kind: 'chat', orcaSessionId: 'abc', agent: 'claude', worktreeId: 'w2', hostId: 'local', updatedAt: 99 },
+        { kind: 'chat', orcaSessionId: 'remote', agent: 'claude', title: 'SSH Chat', worktreeId: 'r1::/example', hostId: 'ssh:box', updatedAt: 50 },
+        { kind: 'chat', orcaSessionId: 'xyz', agent: 'codex', title: 'Review', worktreeId: 'f1::/example', hostId: 'local', updatedAt: 3 },
+        { kind: 'terminal', orcaSessionId: 'other' }
+      ] } })
+    }
+    assert.deepEqual(args, ['agent', 'installed', '--worktree', 'path:/example', '--json'])
     return JSON.stringify({ ok: true, result: { agents: [
-      { kind: 'chat', orcaSessionId: 'abc', agent: 'claude', worktreeId: 'w2', hostId: 'local', updatedAt: 99 },
-      { kind: 'chat', orcaSessionId: 'remote', agent: 'claude', title: 'SSH Chat', worktreeId: 'r1::/example', hostId: 'ssh:box', updatedAt: 50 },
-      { kind: 'chat', orcaSessionId: 'xyz', agent: 'codex', title: 'Review', worktreeId: 'f1::/example', hostId: 'local', updatedAt: 3 },
-      { kind: 'terminal', orcaSessionId: 'other' }
+      { id: 'zcode', name: 'ZCode', default: false },
+      { id: 'antigravity', name: 'Antigravity', default: false },
+      { id: 'copilot', name: 'GitHub Copilot', default: true },
+      { id: 'claude', name: 'Claude', default: false },
+      { id: 'codex', name: 'Codex', default: false }
     ] } })
   })
-  const { targets } = await worker.request('targets.list')
+  const { targets, launchers, currentWorkspaceSelector } = await worker.request('targets.list')
+  assert.equal(cliCalls.length, 2)
+  assert.equal(currentWorkspaceSelector, 'path:/example')
   assert.deepEqual(targets.map(t => [t.label, t.current]), [['Review', true], ['Shell', true], ['SSH Chat', false], ['claude', false]])
   assert.equal(targets[1].agent, 'codex')
+  assert.deepEqual(launchers?.map(l => [l.id, l.surface]), [
+    ['claude', 'chat'],
+    ['codex', 'chat'],
+    ['antigravity', 'chat'],
+    ['copilot', 'cli'],
+    ['zcode', 'cli']
+  ])
   const fallback = await (await mount()).request('targets.list')
   assert.equal(fallback.targets.length, 1)
+  assert.deepEqual(fallback.launchers, [])
   assert.ok(fallback.warning)
+  const partialFail = await mount({}, async args => {
+    if (args[1] === 'list') return JSON.stringify({ ok: true, result: { agents: [] } })
+    throw new Error('installed unavailable')
+  })
+  const partial = await partialFail.request('targets.list')
+  assert.equal(partial.targets.length, 1)
+  assert.deepEqual(partial.launchers, [])
+  await partialFail.deactivate()
   await worker.deactivate()
+})
+
+test('send launches a fresh installed agent in the active workspace and validates delivery outcome', async () => {
+  const calls: { args: string[]; timeout: number }[] = []
+  const worker = await mount({}, async (args, timeout) => {
+    calls.push({ args, timeout })
+    return JSON.stringify({ ok: true, result: { prompt: { outcome: 'journaled' } } })
+  })
+  const base = { payload, annotatedImagePath: payload.annotatedImagePath }
+  const target = { kind: 'new' as const, agent: 'codex', workspaceSelector: 'path:/example', label: 'Codex' }
+  const reply = await worker.request('annotations.send', { ...base, target })
+  assert.match(reply.prompt, /检查布局/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].timeout, 20000)
+  assert.deepEqual(calls[0].args, [
+    'agent', 'launch', '--agent', 'codex', '--worktree', 'path:/example', '--prompt', reply.prompt, '--focus', '--json'
+  ])
+  assert.deepEqual(worker.host.callsOf('notifications.show'), [
+    { title: 'Omni Annotator', body: '已启动 Codex 并发送批注' }
+  ])
+  const rejected = await mount({}, async () => '{"ok":false,"error":{"message":"launch denied"}}')
+  await assert.rejects(rejected.request('annotations.send', { ...base, target }), /launch denied/)
+  const refusedPrompt = await mount({}, async () => JSON.stringify({ ok: true, result: { prompt: { outcome: 'refused' } } }))
+  await assert.rejects(refusedPrompt.request('annotations.send', { ...base, target }), /refused/)
+  await worker.deactivate()
+  await rejected.deactivate()
+  await refusedPrompt.deactivate()
+})
+
+test('send forwards explicit surface flag when launching a new agent in Chat or CLI mode', async () => {
+  const calls: string[][] = []
+  const worker = await mount({}, async args => {
+    calls.push(args)
+    return JSON.stringify({ ok: true, result: { prompt: { outcome: 'handed-to-terminal' } } })
+  })
+  const base = { payload, annotatedImagePath: payload.annotatedImagePath }
+  const cliTarget = {
+    kind: 'new' as const,
+    agent: 'claude',
+    workspaceSelector: 'path:/example',
+    surface: 'terminal' as const,
+    label: 'Claude（CLI）'
+  }
+  const cliReply = await worker.request('annotations.send', { ...base, target: cliTarget })
+  assert.deepEqual(calls[0], [
+    'agent', 'launch', '--agent', 'claude', '--worktree', 'path:/example', '--surface', 'terminal', '--prompt', cliReply.prompt, '--focus', '--json'
+  ])
+
+  const chatTarget = {
+    kind: 'new' as const,
+    agent: 'copilot',
+    workspaceSelector: 'path:/example',
+    surface: 'chat' as const,
+    label: 'GitHub Copilot'
+  }
+  const chatReply = await worker.request('annotations.send', { ...base, target: chatTarget })
+  assert.deepEqual(calls[1], [
+    'agent', 'launch', '--agent', 'copilot', '--worktree', 'path:/example', '--surface', 'chat', '--prompt', chatReply.prompt, '--focus', '--json'
+  ])
+  await worker.deactivate()
+})
+
+test('unsupported Chat launch errors recommend CLI without retrying or notifying success', async () => {
+  const target = { kind: 'new' as const, agent: 'copilot', surface: 'chat' as const, label: 'GitHub Copilot' }
+  const request = { payload, annotatedImagePath: payload.annotatedImagePath, target }
+  const refusal = JSON.stringify({ ok: false, error: { message: 'Copilot cannot open as a chat here' } })
+  for (const response of [
+    refusal,
+    JSON.stringify({ ok: false, error: { code: 'CHAT_NOT_SUPPORTED', message: 'Launch denied' } }),
+    Object.assign(new Error('Command failed: --prompt 检查布局'), { stdout: refusal, stderr: '' }),
+    Object.assign(new Error('Command failed'), { stdout: '', stderr: 'This agent is CLI-only' }),
+    new Error('This agent does not support chat mode')
+  ]) {
+    let calls = 0
+    const worker = await mount({}, async () => {
+      calls++
+      if (typeof response === 'string') return response
+      throw response
+    })
+    await assert.rejects(worker.request('annotations.send', request), /GitHub Copilot.*不支持聊天.*GitHub Copilot（CLI）.*重试/)
+    assert.equal(calls, 1)
+    assert.equal(worker.host.callsOf('notifications.show').length, 0)
+    await worker.deactivate()
+  }
+})
+
+test('launch failures preserve unrelated diagnostics and never echo the command or prompt', async () => {
+  const target = { kind: 'new' as const, agent: 'copilot', label: 'GitHub Copilot' }
+  const base = { payload, annotatedImagePath: payload.annotatedImagePath }
+  const worker = await mount({}, async args => {
+    const surface = args[args.indexOf('--surface') + 1]
+    if (surface === 'chat') {
+      throw Object.assign(new Error('Command failed: --surface chat --prompt 检查布局'), {
+        stdout: '', stderr: JSON.stringify({ ok: false, error: { message: 'Workspace access denied' } })
+      })
+    }
+    return JSON.stringify({ ok: false, error: { message: 'Chat is unavailable' } })
+  })
+  await assert.rejects(worker.request('annotations.send', { ...base, target: { ...target, surface: 'chat' } }),
+    /^(?!.*检查布局).*Workspace access denied/)
+  await assert.rejects(worker.request('annotations.send', { ...base, target: { ...target, surface: 'terminal' } }),
+    /Chat is unavailable/)
+  await assert.rejects(worker.request('annotations.send', { ...base, target }), /Chat is unavailable/)
+  await worker.deactivate()
+})
+
+test('a model restriction or an ambiguous launch result is not a Chat capability refusal', async () => {
+  const target = { kind: 'new' as const, agent: 'custom', label: 'Custom', surface: 'chat' as const }
+  const request = { payload, annotatedImagePath: payload.annotatedImagePath, target }
+  const worker = await mount({}, async () => {
+    throw Object.assign(new Error('Command failed: --prompt 检查布局'), { stdout: '', stderr: '' })
+  })
+  await assert.rejects(worker.request('annotations.send', request), /无法确认智能体是否已启动/)
+  await worker.deactivate()
+  const rejected = await mount({}, async () => JSON.stringify({ ok: false, error: 'Unsupported model for Chat' }))
+  await assert.rejects(rejected.request('annotations.send', request), /Unsupported model for Chat/)
+  await rejected.deactivate()
 })
 
 test('send uses one CLI argument per value, optional steering, terminal Enter and best-effort notifications', async () => {

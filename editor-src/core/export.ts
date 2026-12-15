@@ -324,8 +324,10 @@ export async function upload(blob: Blob, fileName: string, sourcePath?: string) 
   return (await uploadRequest(() => orca.plugin.request('export.finish', ref))).annotatedImagePath
 }
 
-// Small reviews travel inline. Size the serialized UTF-8 bytes, including multibyte comments.
-export async function transfer<T extends object>(data: T) {
-  const json = new Blob([JSON.stringify(data)])
-  return json.size <= 32 * 1024 ? data : uploadBytes(json, 'annotations.json')
+// Small reviews travel inline. Round-trip through JSON so strict JsonValue IPC
+// never receives explicit `undefined` keys or non-JSON values.
+export async function transfer<T extends object>(data: T): Promise<T | { uploadId: string }> {
+  const serialized = JSON.stringify(data)
+  const json = new Blob([serialized])
+  return json.size <= 32 * 1024 ? (JSON.parse(serialized) as T) : uploadBytes(json, 'annotations.json')
 }

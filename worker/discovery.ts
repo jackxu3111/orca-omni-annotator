@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { createHash } from 'node:crypto'
 import type { FileQuery } from '../shared/protocol'
-import type { LiveTarget, ResolvedPath, TargetList } from '../shared/types'
+import type { InstalledAgent, LiveTarget, ResolvedPath, TargetList } from '../shared/types'
 
 type Host = OrcaWorkerApi['host']
 export type Cli = (args: string[], timeout: number) => Promise<string>
@@ -96,20 +96,65 @@ type AgentRow = {
   kind: string; orcaSessionId?: string; worktreeId?: string; hostId?: string; agent?: string
   workspace?: string; repo?: string; title?: string; state?: string; updatedAt?: number
 }
+type InstalledRow = { id?: string; name?: string; default?: boolean }
+
+const CHAT_AGENTS = new Set(['claude', 'codex', 'antigravity'])
+const CHAT_ORDER = ['claude', 'codex', 'antigravity']
+
+function workspaceSelector(
+  row?: { id: string; kind: 'worktree' | 'folder'; path: string },
+  context?: { workspaceId?: string } | null
+): string | undefined {
+  if (row) {
+    if (/^(identity|id|folder|path):/.test(row.id)) return row.id
+    if (row.kind === 'folder') return row.path ? 'path:' + row.path : 'folder:' + row.id
+    return 'id:' + row.id
+  }
+  const id = context?.workspaceId
+  if (!id) return undefined
+  return /^(identity|id|folder|path):/.test(id) ? id : 'id:' + id
+}
+
 async function chatRows(cli: Cli) {
   const response = JSON.parse(await cli(['agent', 'list', '--json'], 4000))
   if (!response.ok || !Array.isArray(response.result?.agents)) throw new Error('Chat 列表不可用')
   return response.result as { agents: AgentRow[]; truncated?: boolean }
 }
 
+async function installedAgents(cli: Cli, selector?: string): Promise<InstalledAgent[]> {
+  const args = ['agent', 'installed', ...(selector ? ['--worktree', selector] : []), '--json']
+  const response = JSON.parse(await cli(args, 4000))
+  if (!response.ok || !Array.isArray(response.result?.agents)) throw new Error('已安装智能体列表不可用')
+  return (response.result.agents as InstalledRow[])
+    .filter((a): a is { id: string; name?: string; default?: boolean } => typeof a?.id === 'string' && !!a.id)
+    .map((a): InstalledAgent => ({
+      id: a.id,
+      name: a.name || a.id,
+      ...(a.default ? { default: true } : {}),
+      surface: CHAT_AGENTS.has(a.id) ? 'chat' : 'cli'
+    }))
+    .sort((a, b) => {
+      if (a.surface !== b.surface) return a.surface === 'chat' ? -1 : 1
+      if (a.surface === 'chat') {
+        const ia = CHAT_ORDER.indexOf(a.id)
+        const ib = CHAT_ORDER.indexOf(b.id)
+        if (ia !== ib) return ia - ib
+      }
+      return a.name.localeCompare(b.name)
+    })
+}
+
 export async function listTargets(host: Host, cli: Cli): Promise<TargetList> {
   const warnings = new Set<string>()
   const targets: LiveTarget[] = []
-  const [source, chats] = await Promise.all([
-    workspaces(host).catch(() => { warnings.add('工作区列表不可用'); return null }),
-    chatRows(cli).catch(() => { warnings.add('无法获取 Chat，请检查 Orca CLI'); return null })
-  ])
+  const chatPromise = chatRows(cli).catch(() => { warnings.add('无法获取 Chat，请检查 Orca CLI'); return null })
+  const source = await workspaces(host).catch(() => { warnings.add('工作区列表不可用'); return null })
   const { rows = [], current, context } = source ?? {}
+  const currentWorkspaceSelector = workspaceSelector(current, context)
+  const [chats, launchers] = await Promise.all([
+    chatPromise,
+    installedAgents(cli, currentWorkspaceSelector).catch(() => [] as InstalledAgent[])
+  ])
   if (chats?.truncated || source?.truncated) warnings.add('列表已由 Orca 截断')
   for (const chat of chats?.agents ?? []) {
     if (chat.kind !== 'chat' || !chat.orcaSessionId) continue
@@ -156,8 +201,19 @@ export async function listTargets(host: Host, cli: Cli): Promise<TargetList> {
       workspaceId: current?.id || context?.workspaceId || '', workspace: context?.displayName || '',
       current: true, updatedAt: 0 })
   }
-  targets.sort((a, b) => Number(b.current) - Number(a.current) ||
-    (!a.current && a.workspaceId.localeCompare(b.workspaceId)) || b.updatedAt - a.updatedAt ||
-    Number(b.state === 'working') - Number(a.state === 'working') || a.label.localeCompare(b.label))
-  return warnings.size ? { targets, warning: [...warnings].join(' · ') } : { targets }
+  const isAgent = (t: LiveTarget) => Number(t.kind === 'chat' || !!t.agent)
+  targets.sort((a, b) =>
+    Number(b.current) - Number(a.current) ||
+    (!a.current ? a.workspaceId.localeCompare(b.workspaceId) : 0) ||
+    isAgent(b) - isAgent(a) ||
+    b.updatedAt - a.updatedAt ||
+    Number(b.state === 'working') - Number(a.state === 'working') ||
+    a.label.localeCompare(b.label)
+  )
+  return {
+    targets,
+    launchers,
+    ...(currentWorkspaceSelector ? { currentWorkspaceSelector } : {}),
+    ...(warnings.size ? { warning: [...warnings].join(' · ') } : {})
+  }
 }

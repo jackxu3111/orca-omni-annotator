@@ -181,7 +181,7 @@ export function mountEditorShell(options: ShellOptions) {
     dockToggle.title = toggleLabel
     dockToggle.setAttribute('aria-label', toggleLabel)
     dockToggle.replaceChildren(icon(next === 'right' ? 'dockBottom' : 'dockRight'))
-    panel.replaceChildren(icon(next === 'bottom' ? 'panelBottom' : 'panel'))
+    panel.replaceChildren(icon(next === 'bottom' ? 'panelBottom' : 'panel'), panelCount)
     hideSelectionPill()
     if (persist) void orca.storage?.set(DOCK_STORAGE_KEY, next).catch(() => {})
     requestAnimationFrame(() => sidebar.reflow())
@@ -224,6 +224,11 @@ export function mountEditorShell(options: ShellOptions) {
     delivered(snapshot, label, keep) {
       if (current?.info !== snapshot.info || snapshot.review !== history.current || sidebar.hasDrafts) return
       commit(sent(snapshot.review, label, keep), false, true)
+    },
+    clear() {
+      sidebar.flushDrafts()
+      commit(blank(), false, true)
+      toast('已清除全部批注 · 可按 ⌘Z 撤销')
     },
     toast
   })
@@ -294,19 +299,17 @@ export function mountEditorShell(options: ShellOptions) {
 
   const actions = el('div', 'group actions')
   const findBtn = button('查找 · ⌘F', () => toggleFindBar(true), 'search')
-  const clear = button('清空全部批注 · 可撤销', () => {
-    sidebar.flushDrafts()
-    commit(blank(), false, true)
-  }, 'trash')
-  clear.className = 'danger'
   const panel = button('隐藏批注栏', () => toggleSidebar(), 'panel')
   panel.setAttribute('aria-pressed', 'true')
+  const panelCount = el('span', 'panel-count')
+  panelCount.hidden = true
+  panel.append(panelCount)
   const dockToggle = button('批注栏切换到底部', () => {
     explicitDock = true
     applyDock(toggleDockPosition(dock), true)
     if (sidebar.node.hidden) toggleSidebar(true)
   }, 'dockBottom')
-  actions.append(findBtn, menu.save, menu.copy, clear, panel, dockToggle, menu.send)
+  actions.append(findBtn, menu.save, panel, dockToggle, menu.send)
   toolbar.append(tools, controls, zoom, pageNav, status, actions)
 
   // --- Find Bar ---
@@ -358,8 +361,9 @@ export function mountEditorShell(options: ShellOptions) {
     if (!items.some(i => i.id === hover)) hover = ''
     back.disabled = !history.canUndo
     forward.disabled = !history.canRedo
-    clear.disabled = !items.length && !globalNote
-    menu.update(items, !!current && !pending)
+    panelCount.textContent = String(items.length)
+    panelCount.hidden = items.length === 0
+    menu.update(items, !!current && !pending, !!globalNote.trim())
     sidebar.node.inert = !current
     if (!current) return
 
@@ -630,8 +634,8 @@ export function mountEditorShell(options: ShellOptions) {
     const info: DocumentInfo = {
       docKind: meta.docKind,
       sha256: source.sha256,
-      fileName: resolvedFileName,
-      filePath: resolvedFilePath,
+      ...(resolvedFileName ? { fileName: resolvedFileName } : {}),
+      ...(resolvedFilePath ? { filePath: resolvedFilePath } : {}),
       pageCount: meta.pageCount,
       pages: meta.pages,
       renderEngine: meta.renderEngine,

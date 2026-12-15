@@ -325,8 +325,9 @@ export class MarkdownAdapter implements DocumentAdapter {
     if (!this.page.contains(range.startContainer) || !this.page.contains(range.endContainer)) return null
     const context = extractRangeContext(range, this.page)
     const rects = rangeToNormRects(range, this.page)
+    const sourceRange = this.sourceForRange(range)
     return context.quote && rects.length
-      ? { kind: 'text', page: 1, ...context, rects, sourceRange: this.sourceForRange(range) }
+      ? { kind: 'text', page: 1, ...context, rects, ...(sourceRange ? { sourceRange } : {}) }
       : null
   }
 
@@ -335,7 +336,8 @@ export class MarkdownAdapter implements DocumentAdapter {
     const range = findRangeInContainer(this.page, anchor.quote, anchor.prefix, anchor.suffix)
     if (!range) return null
     const rects = rangeToNormRects(range, this.page)
-    return rects.length ? { page: 1, rects, sourceRange: this.sourceForRange(range) } : null
+    const sourceRange = this.sourceForRange(range)
+    return rects.length ? { page: 1, rects, ...(sourceRange ? { sourceRange } : {}) } : null
   }
 
   zoom(factor: number) {

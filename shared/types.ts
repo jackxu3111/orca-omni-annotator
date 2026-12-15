@@ -84,8 +84,19 @@ export type Settings = {
   defaultSteerNow: boolean
 }
 
+export type LaunchSurface = 'chat' | 'terminal'
+
+export type InstalledAgent = {
+  id: string
+  name: string
+  default?: boolean
+  surface: 'chat' | 'cli'
+}
+
 export type Target = { label: string } & (
-  { kind: 'chat'; sessionId: string } | { kind: 'terminal'; terminalId: string }
+  | { kind: 'chat'; sessionId: string }
+  | { kind: 'terminal'; terminalId: string }
+  | { kind: 'new'; agent: string; workspaceSelector?: string; surface?: LaunchSurface }
 )
 export type LiveTarget = Target & {
   current: boolean
@@ -96,7 +107,12 @@ export type LiveTarget = Target & {
   state?: string
   updatedAt: number
 }
-export type TargetList = { targets: LiveTarget[]; warning?: string }
+export type TargetList = {
+  targets: LiveTarget[]
+  launchers?: InstalledAgent[]
+  currentWorkspaceSelector?: string
+  warning?: string
+}
 export type ResolvedPath = {
   absolutePath: string
   relativePath: string
