@@ -1,3 +1,4 @@
+import { hitPin } from './pin'
 import type { Geometry, Item, Point, VisualAnchor, VisualItem } from '../../shared/types'
 import { clamp, move, resize } from '../../shared/state'
 import { badge, ink, overlay, type Rect } from './export'
@@ -177,7 +178,7 @@ export class Viewport {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const item = this.items[i], shape = this.project(item)
       if (inside(p, badge(shape, i + 1, this.area(), 1))) return { item }
-      if (shape.kind === 'pin' ? Math.hypot(shape.x - p.x, shape.y - p.y) < 11 : inside(p, shape)) return { item }
+      if (shape.kind === 'pin' ? hitPin(shape, p, this.area().y) : inside(p, shape)) return { item }
     }
   }
 

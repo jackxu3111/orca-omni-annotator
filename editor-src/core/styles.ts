@@ -27,8 +27,8 @@ button:disabled { opacity:.35; cursor:default }
 button[aria-pressed=true] { background:var(--orca-secondary); color:var(--orca-secondary-foreground); box-shadow:inset 0 0 0 1px var(--orca-border) }
 button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(--orca-destructive-foreground); background:var(--orca-destructive) }
 :focus-visible { outline:2px solid var(--orca-ring); outline-offset:-2px }
-:where(.toolbar,.find-bar,.banner,aside,.popover,.manual) svg { width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; fill:none }
-.toolbar,.group,header,.banner,.edit-buttons,.message,.find-bar,.page-nav { display:flex; align-items:center }
+:where(.toolbar,.toolbar-popup,.find-bar,.banner,aside,.popover,.manual) svg { width:16px; height:16px; flex:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; fill:none }
+.toolbar,.group,header,.banner,.edit-buttons,.message,.find-bar,.page-nav:popover-open { display:flex; align-items:center }
 /* The selection button sits above the scroll area inside .stage. The remaining
    floating surfaces are body children, above main and the toolbar in either dock. */
 .toolbar,.find-bar,.banner { z-index:1 }
@@ -43,7 +43,13 @@ button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(-
 }
 .group { flex:none; gap:2px }
 .group + .group { padding-left:8px; border-left:var(--line) }
-.tools button[aria-pressed=true],.send,.edit-buttons button:last-child {
+.toolbar .tools {
+  padding:3px; gap:2px; border-radius:10px; background:var(--orca-muted);
+}
+.toolbar .tools button { width:29px; height:27px; padding:0; border-radius:7px; color:var(--dim) }
+.toolbar .tools svg { width:17px; height:17px; stroke-width:1.9 }
+.toolbar .tools button:hover { color:var(--orca-foreground); background:var(--orca-background) }
+.toolbar .tools button[aria-pressed=true],.send,.edit-buttons button:last-child {
   background:var(--orca-primary); color:var(--orca-primary-foreground); box-shadow:none;
 }
 .send {
@@ -61,6 +67,14 @@ button.danger:enabled:hover,.comment-tools button:last-child:hover { color:var(-
 .send:enabled:hover,.edit-buttons button:last-child:hover { background:var(--orca-primary); color:var(--orca-primary-foreground); filter:brightness(1.12) }
 .zoom button { font:11px var(--mono); font-variant-numeric:tabular-nums }
 .zoom .percent { min-width:49px; border-radius:16px; height:24px; background:var(--orca-muted) }
+.toolbar-popup {
+  position:fixed; inset:auto; margin:0; padding:5px; border:var(--line); border-radius:10px;
+  background:var(--orca-card); color:var(--orca-card-foreground); box-shadow:0 6px 20px #0002;
+}
+.extra-actions:popover-open { display:grid; gap:2px }
+.extra-actions button { justify-content:flex-start; padding:0 10px; gap:8px }
+.page-counter { gap:2px; font:11px var(--mono); font-variant-numeric:tabular-nums }
+.toolbar .page-counter svg { width:12px; height:12px; color:var(--dim) }
 .page-nav { gap:2px }
 .page-nav input {
   width:42px; height:24px; text-align:center; border:1px solid var(--orca-input);
@@ -420,13 +434,15 @@ html.dark .target-status[data-state=done] { color:#4ade80 }
 }
 .message { padding:16px 8px; gap:8px; color:var(--dim); justify-content:center }
 .spinner,.send.busy::before { content:''; width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-right-color:transparent; animation:spin .8s linear infinite }
-.send.busy svg { display:none }
+.send:has(.export-progress:not([hidden])) :is(.send-label,.send-short),.send.busy svg { display:none }
 @keyframes spin { to { transform:rotate(360deg) } }
 .manual { position:fixed; top:20%; left:10%; width:80%; height:60%; max-height:none }
 @media(max-width:690px) {
   .status { display:none }
   .toolbar { gap:4px; padding:0 5px }
   .group { gap:0 }
+  .toolbar .tools { gap:0 }
+  .toolbar .tools button { width:24px }
   .group + .group { padding-left:4px }
   .toolbar button { padding-inline:4px }
   .toolbar button.send { padding-inline:9px; gap:4px }

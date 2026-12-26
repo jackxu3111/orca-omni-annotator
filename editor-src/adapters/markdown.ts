@@ -5,7 +5,7 @@ import {
   collectContainerTextWithOffsets, extractRangeContext, findRangeInContainer, rangeToNormRects
 } from '../core/selection'
 import type { DocumentSource } from '../core/sync'
-import { renderDomElementToAnnotatedPng } from '../core/export'
+import { drawPin, renderDomElementToAnnotatedPng } from '../core/export'
 import { PageOverlay } from '../core/page-overlay'
 import { el } from '../core/ui'
 
@@ -123,7 +123,7 @@ export class MarkdownAdapter implements DocumentAdapter {
   private state?: PageState
   private resizeObserver?: ResizeObserver
   private scale = 1
-  private tool: EditorTool = 'text'
+  private tool: EditorTool = 'box'
   private space = false
   private pan?: { pointer: number; x: number; y: number }
   private query = ''
@@ -190,7 +190,6 @@ export class MarkdownAdapter implements DocumentAdapter {
       renderEngine: 'native',
       pageCount: 1,
       pages: [this.state.size],
-      defaultTool: 'text',
       supportsTextTool: true,
       supportsVisualTool: true,
       supportsZoom: true,
@@ -462,10 +461,7 @@ export class MarkdownAdapter implements DocumentAdapter {
       ctx.lineWidth = 3
       ctx.strokeRect(24, 126, Math.max(18, canvas.width - 48), 8)
     } else {
-      ctx.fillStyle = '#ffbd32'
-      ctx.beginPath()
-      ctx.arc(28, 132, 5, 0, Math.PI * 2)
-      ctx.fill()
+      drawPin(ctx, 28, 140)
     }
     return canvas
   }

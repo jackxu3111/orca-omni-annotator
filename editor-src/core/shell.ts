@@ -1,3 +1,4 @@
+import { panelRequest } from './channel'
 import {
   addItem,
   blank,
@@ -35,7 +36,7 @@ import { SendMenu, type DocumentSnapshot } from './send-menu'
 import { Sidebar } from './sidebar'
 import { styles } from './styles'
 import { watchDocument, type DocumentSource } from './sync'
-import { button, el, icon } from './ui'
+import { button, el, icon, toolbarPopup } from './ui'
 
 type LoadedDoc = {
   info: DocumentInfo
@@ -58,7 +59,7 @@ export function mountEditorShell(options: ShellOptions) {
   let pending: LoadedDoc | undefined
   let history = new History()
   let selected = '', hover = ''
-  let activeTool: EditorTool = adapter.docKind === 'image' ? 'box' : 'text'
+  let activeTool: EditorTool = 'box'
   let saveTimer: number | undefined, toastTimer: number | undefined
   let dirty = false
   let saving = Promise.resolve()
@@ -107,7 +108,8 @@ export function mountEditorShell(options: ShellOptions) {
       updatedAt: Date.now()
     }
     saving = saving.then(async () => {
-      await orca.plugin.request('annotations.save', await transfer(data))
+      const ref = await transfer(data)
+      await panelRequest(() => orca.plugin.request('annotations.save', ref))
     }).catch(error => {
       if (doc === current && history.current === review) dirty = true
       toast('批注未保存 · ' + String(error))
@@ -180,7 +182,7 @@ export function mountEditorShell(options: ShellOptions) {
     const toggleLabel = next === 'right' ? '批注栏切换到底部' : '批注栏切换到右侧'
     dockToggle.title = toggleLabel
     dockToggle.setAttribute('aria-label', toggleLabel)
-    dockToggle.replaceChildren(icon(next === 'right' ? 'dockBottom' : 'dockRight'))
+    dockToggle.replaceChildren(icon(next === 'right' ? 'dockBottom' : 'dockRight'), toggleLabel)
     panel.replaceChildren(icon(next === 'bottom' ? 'panelBottom' : 'panel'), panelCount)
     hideSelectionPill()
     if (persist) void orca.storage?.set(DOCK_STORAGE_KEY, next).catch(() => {})
@@ -235,10 +237,12 @@ export function mountEditorShell(options: ShellOptions) {
 
   // --- Toolbar Construction ---
   const tools = el('div', 'group tools')
+  tools.setAttribute('role', 'group')
+  tools.setAttribute('aria-label', '批注工具')
   const toolConfig: { id: EditorTool; title: string }[] = [
+    { id: 'box', title: '框选批注 · R' },
+    { id: 'pin', title: '打点批注 · P' },
     { id: 'text', title: '划选文字批注 · T' },
-    { id: 'box', title: '画框 · R' },
-    { id: 'pin', title: '打点 · P' },
     { id: 'select', title: '选择和移动 · V' }
   ]
   const toolButtons = new Map<EditorTool, HTMLButtonElement>()
@@ -265,15 +269,18 @@ export function mountEditorShell(options: ShellOptions) {
   percent.className = 'percent'
   percent.textContent = '100%'
   const actual = button('原始大小 · ⌘1', () => adapter.fit?.(true))
-  actual.textContent = '1:1'
+  actual.textContent = '原始大小 · 1:1'
   zoom.append(
     button('缩小 · ⌘−', () => adapter.zoom?.(.85), 'minus'),
     percent,
-    button('放大 · ⌘+', () => adapter.zoom?.(1.18), 'plus'),
-    actual
+    button('放大 · ⌘+', () => adapter.zoom?.(1.18), 'plus')
   )
 
-  const pageNav = el('div', 'group page-nav')
+  const pageNav = button('翻页或跳转', () => {}, 'chevronDown')
+  pageNav.className = 'page-counter'
+  const pageLabel = el('span')
+  pageNav.prepend(pageLabel)
+  const pagePopup = toolbarPopup(pageNav, 'page-nav')
   const prevPageBtn = button('上一页', () => adapter.goToPage?.(Math.max(1, currentPage - 1)), 'prev')
   const pageInput = el('input')
   pageInput.type = 'text'
@@ -288,10 +295,27 @@ export function mountEditorShell(options: ShellOptions) {
       if (Number.isFinite(n) && current) {
         adapter.goToPage?.(Math.max(1, Math.min(current.info.pageCount, n)))
       }
-      pageInput.blur()
+      pagePopup.hidePopover()
     }
   }
-  pageNav.append(prevPageBtn, pageInput, pageTotal, nextPageBtn)
+  pagePopup.append(prevPageBtn, pageInput, pageTotal, nextPageBtn)
+  pagePopup.addEventListener('toggle', () => {
+    if (pagePopup.matches(':popover-open')) {
+      pageInput.value = String(currentPage)
+      pageInput.focus()
+      pageInput.select()
+    }
+  })
+  function updatePage(page: number, total: number) {
+    pageNav.hidden = total <= 1
+    if (pageNav.hidden) pagePopup.hidePopover()
+    pageLabel.textContent = page + '/' + total
+    pageNav.setAttribute('aria-label', `第 ${page} 页，共 ${total} 页，翻页或跳转`)
+    pageInput.value = String(page)
+    pageTotal.textContent = '/ ' + total
+    prevPageBtn.disabled = page <= 1
+    nextPageBtn.disabled = page >= total
+  }
   pageNav.hidden = true
 
   const status = el('div', 'status'), file = el('span'), stats = el('small')
@@ -309,7 +333,14 @@ export function mountEditorShell(options: ShellOptions) {
     applyDock(toggleDockPosition(dock), true)
     if (sidebar.node.hidden) toggleSidebar(true)
   }, 'dockBottom')
-  actions.append(findBtn, menu.save, panel, dockToggle, menu.send)
+  const more = button('更多操作', () => {}, 'more')
+  const extra = toolbarPopup(more, 'extra-actions')
+  menu.save.append('导出标注 PNG')
+  extra.append(actual, dockToggle, menu.save)
+  extra.addEventListener('click', e => {
+    if (e.target instanceof Element && e.target.closest('button')) extra.hidePopover()
+  })
+  actions.append(findBtn, panel, more, menu.send)
   toolbar.append(tools, controls, zoom, pageNav, status, actions)
 
   // --- Find Bar ---
@@ -374,11 +405,8 @@ export function mountEditorShell(options: ShellOptions) {
     zoom.hidden = !meta.supportsZoom
     findBtn.hidden = !meta.supportsFind
 
-    pageNav.hidden = info.pageCount <= 1
-    pageInput.value = String(currentPage)
-    pageTotal.textContent = `/ ${info.pageCount}`
-    prevPageBtn.disabled = currentPage <= 1
-    nextPageBtn.disabled = currentPage >= info.pageCount
+    updatePage(currentPage, info.pageCount)
+    actual.hidden = !meta.supportsZoom
 
     file.textContent = info.fileName || adapter.docKind.toUpperCase()
     file.title = info.filePath || file.textContent
@@ -411,7 +439,7 @@ export function mountEditorShell(options: ShellOptions) {
     selected = hover = ''
     currentPage = 1
     loading.hidden = banner.hidden = true
-    setTool(doc.meta.defaultTool)
+    setTool(doc.meta.supportsVisualTool ? 'box' : doc.meta.supportsTextTool ? 'text' : 'select')
     render()
     if (keep) changed(true)
   }
@@ -571,10 +599,7 @@ export function mountEditorShell(options: ShellOptions) {
     },
     onPageChange: (page, total) => {
       currentPage = page
-      pageInput.value = String(page)
-      pageTotal.textContent = `/ ${total}`
-      prevPageBtn.disabled = page <= 1
-      nextPageBtn.disabled = page >= total
+      updatePage(page, total)
     },
     onMetaChange: meta => {
       if (!current) return
@@ -606,7 +631,7 @@ export function mountEditorShell(options: ShellOptions) {
     let resolvedFilePath: string | undefined
     let resolvedFileName: string | undefined
     let docInfo: DocumentInfo | undefined
-    const resolved = orca.plugin.request('file.resolvePath', query)
+    const resolved = panelRequest(() => orca.plugin.request('file.resolvePath', query))
       .then(res => {
         if (!res) return
         resolvedFilePath = res.absolutePath
@@ -678,6 +703,7 @@ export function mountEditorShell(options: ShellOptions) {
     if (e.isComposing) return
     const key = e.key.toLowerCase(), cmd = e.metaKey || e.ctrlKey
     if (key === 'escape') {
+      if (document.querySelector('.toolbar-popup:popover-open')) return
       menu.close()
       hideSelectionPill()
       if (!findBar.hidden) toggleFindBar(false)
@@ -694,6 +720,7 @@ export function mountEditorShell(options: ShellOptions) {
       toggleFindBar(true)
       return
     }
+    if (e.target instanceof HTMLButtonElement && key === ' ') return
     if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || e.altKey) return
     if (cmd) {
       if (key === 'z') undo(e.shiftKey)

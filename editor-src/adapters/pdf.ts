@@ -4,7 +4,7 @@ import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 import { unzipSync } from 'fflate'
 import type { Item, Size, TextAnchor, VisualAnchor, VisualItem } from '../../shared/types'
 import type { AdapterContext, DocumentAdapter, DocumentMeta, EditorTool, FindResult } from '../core/adapter'
-import { canvasToPngBlob, drawOverlaysOnCanvas } from '../core/export'
+import { drawPin, canvasToPngBlob, drawOverlaysOnCanvas } from '../core/export'
 import { PageOverlay } from '../core/page-overlay'
 import {
   extractRangeContext, findRangeInContainer, mergeLineRects, rangeToNormRects
@@ -94,7 +94,7 @@ export class PdfAdapter implements DocumentAdapter {
   private rendered = new Set<number>()
   private rendering = new Map<number, Promise<void>>()
   private scale = 1
-  private tool: EditorTool = 'text'
+  private tool: EditorTool = 'box'
   private space = false
   private pan?: { pointer: number; x: number; y: number }
   private currentPage = 0
@@ -193,7 +193,6 @@ export class PdfAdapter implements DocumentAdapter {
       renderEngine: 'native',
       pageCount: this.pages.length,
       pages: pageSizes,
-      defaultTool: 'text',
       supportsTextTool: true,
       supportsVisualTool: true,
       supportsZoom: true,
@@ -604,13 +603,7 @@ export class PdfAdapter implements DocumentAdapter {
     if (item.kind === 'box') {
       context.strokeRect(markerX, markerY, item.w * factor, item.h * factor)
     } else {
-      context.beginPath()
-      context.arc(markerX, markerY, 5, 0, Math.PI * 2)
-      context.moveTo(markerX - 10, markerY)
-      context.lineTo(markerX + 10, markerY)
-      context.moveTo(markerX, markerY - 10)
-      context.lineTo(markerX, markerY + 10)
-      context.stroke()
+      drawPin(context, markerX, markerY)
     }
     return canvas
   }

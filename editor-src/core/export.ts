@@ -1,24 +1,53 @@
+import { pinDirection, pinOutline } from './pin'
+import { uploadRequest } from './channel'
 import type { Geometry, Item, Size, VisualItem } from '../../shared/types'
 import { clamp } from '../../shared/state'
 import type { Bitmap } from './hash'
 
 // These ink colors belong to the exported pixels. They remain consistent on any theme.
 export const ink = { accent: '#ffbd32', dark: '#191a21', light: '#ffffff', active: '#54e1ff' }
+const pinInk = { normal: '#526b90', active: '#234cc0', shadow: 'rgba(18, 35, 68, 0.25)' }
 type Context = CanvasRenderingContext2D
 export type Rect = { x: number; y: number; w: number; h: number }
 
 export function badge(shape: Geometry, number: number, area: Rect, unit: number): Rect {
   const w = Math.min(area.w, (17 + String(number).length * 7) * unit), h = Math.min(area.h, 18 * unit)
   const pin = shape.kind === 'pin'
-  let x = shape.x + (pin ? 10 : 0) * unit
-  let y = shape.y - (pin ? h / 2 : h + 4 * unit)
-  if (pin && x + w > area.x + area.w) x = shape.x - w - 10 * unit
+  let x = shape.x + (pin ? 11 : 0) * unit
+  let y = shape.y - (pin ? h / 2 + 11 * unit * pinDirection(shape.y, area.y, unit) : h + 4 * unit)
+  if (pin && x + w > area.x + area.w) x = shape.x - w - 11 * unit
   if (!pin && y < area.y) y = shape.y + 4 * unit
   return { x: clamp(x, area.x + area.w - w, area.x), y: clamp(y, area.y + area.h - h, area.y), w, h }
 }
 
+let pinPath: Path2D | undefined
+export function drawPin(ctx: Context, x: number, y: number, top = 0, unit = 1, color = pinInk.normal) {
+  pinPath ??= new Path2D(pinOutline)
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(unit, unit * pinDirection(y, top, unit))
+  ctx.translate(-12, -21)
+  ctx.lineJoin = 'round'
+  ctx.shadowColor = pinInk.shadow
+  ctx.shadowBlur = 3 * unit
+  ctx.fillStyle = color
+  ctx.fill(pinPath)
+  ctx.shadowColor = 'transparent'
+  ctx.strokeStyle = ink.light
+  ctx.lineWidth = 1
+  ctx.stroke(pinPath)
+  ctx.fillStyle = ink.light
+  ctx.beginPath()
+  ctx.arc(12, 10, 2.5, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
 export function overlay(ctx: Context, shape: Geometry, number: number, area: Rect, unit: number, active = false) {
-  const color = active ? ink.active : ink.accent
+  const pin = shape.kind === 'pin'
+  const color = pin
+    ? (active ? pinInk.active : pinInk.normal)
+    : (active ? ink.active : ink.accent)
   const { x, y } = shape
   ctx.save()
   ctx.lineJoin = 'round'
@@ -35,31 +64,18 @@ export function overlay(ctx: Context, shape: Geometry, number: number, area: Rec
     ctx.shadowColor = 'transparent'
     ctx.shadowBlur = 0
   } else {
-    ctx.arc(x, y, 5.5 * unit, 0, Math.PI * 2)
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
-    ctx.shadowBlur = 3 * unit
-    ctx.fillStyle = color
-    ctx.fill()
-    ctx.shadowColor = 'transparent'
-    ctx.shadowBlur = 0
-    ctx.strokeStyle = ink.dark
-    ctx.lineWidth = 1.2 * unit
-    ctx.stroke()
-    ctx.fillStyle = ink.dark
-    ctx.beginPath()
-    ctx.arc(x, y, 2 * unit, 0, Math.PI * 2)
-    ctx.fill()
+    drawPin(ctx, x, y, area.y, unit, color)
   }
   const b = badge(shape, number, area, unit)
   ctx.beginPath()
   ctx.roundRect(b.x, b.y, b.w, b.h, 4 * unit)
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
+  ctx.shadowColor = pin ? pinInk.shadow : 'rgba(0, 0, 0, 0.35)'
   ctx.shadowBlur = 3 * unit
   ctx.fillStyle = color
   ctx.fill()
   ctx.shadowColor = 'transparent'
   ctx.shadowBlur = 0
-  ctx.fillStyle = ink.dark
+  ctx.fillStyle = pin ? ink.light : ink.dark
   ctx.font = '600 ' + 11 * unit + 'px system-ui'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -126,16 +142,16 @@ export function thumbnail(bitmap: Bitmap, item: VisualItem) {
   canvas.height = Math.max(1, Math.round(h * scale))
   const ctx = canvas.getContext('2d')!
   ctx.drawImage(bitmap, x, y, w, h, 0, 0, canvas.width, canvas.height)
-  ctx.translate((item.x - x) * scale, (item.y - y) * scale)
-  ctx.beginPath()
-  if (box) ctx.rect(0, 0, item.w * scale, item.h * scale)
-  else {
-    ctx.moveTo(-22, 0); ctx.lineTo(22, 0)
-    ctx.moveTo(0, -22); ctx.lineTo(0, 22)
-    ctx.moveTo(12, 0); ctx.arc(0, 0, 12, 0, Math.PI * 2)
+  const markerX = (item.x - x) * scale, markerY = (item.y - y) * scale
+  if (box) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
+    ctx.shadowBlur = 3
+    ctx.strokeStyle = ink.accent
+    ctx.lineWidth = 2
+    ctx.strokeRect(markerX, markerY, item.w * scale, item.h * scale)
+  } else {
+    drawPin(ctx, markerX, markerY)
   }
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'; ctx.shadowBlur = 3
-  ctx.strokeStyle = ink.accent; ctx.lineWidth = 2; ctx.stroke()
   return canvas
 }
 
@@ -274,19 +290,6 @@ export async function renderDomElementToAnnotatedPng(
   })
   drawOverlaysOnCanvas(canvas, { width: rect.w, height: rect.h }, shifted)
   return canvasToPngBlob(canvas)
-}
-
-// Only retry an explicit rejection from the frame, never an ambiguous delivery failure.
-async function uploadRequest<T>(request: () => Promise<T>) {
-  for (let retry = 0; ; retry++) {
-    try {
-      return await request()
-    } catch (err) {
-      const error = err as { code?: string; retryAfterMs?: number }
-      if (error?.code !== 'rate_limited' || retry >= 4) throw err
-      await new Promise(resolve => setTimeout(resolve, error.retryAfterMs || 1000))
-    }
-  }
 }
 
 async function uploadChunks(

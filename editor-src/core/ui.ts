@@ -1,10 +1,12 @@
+import { pinIcon } from './pin'
 import { agentMark } from './agent-marks'
 
 const icons = {
-  text: 'M4 6V4h16v2M12 4v16m-4 0h8',
-  box: 'M4 4h16v16H4z',
-  pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 0-6 0 3 3 0 0 0 6 0',
-  select: 'M4 3l16 9-7 1 4 7-3 1-4-7-5 5z',
+  more: 'M5 12h.2M12 12h.2M19 12h.2',
+  text: 'M5 7V4h14v3M12 4v16m-3 0h6',
+  box: 'M9 4H6a2 2 0 0 0-2 2v3m0 6v3a2 2 0 0 0 2 2h3m6 0h3a2 2 0 0 0 2-2v-3m0-6V6a2 2 0 0 0-2-2h-3M12 4h.01M12 20h.01M4 12h.01M20 12h.01',
+  pin: pinIcon,
+  select: 'M4 4 20 10 13.5 12 20 18.5 18.5 20 12 13.5 10 20Z',
   undo: 'M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',
   redo: 'm15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2',
   minus: 'M5 12h14',
@@ -122,4 +124,22 @@ export function field(label: string, value = '') {
   input.value = value
   input.addEventListener('input', () => grow(input))
   return input
+}
+
+// Use the browser's top layer so toolbar overflow never clips these controls.
+export function toolbarPopup(trigger: HTMLButtonElement, className: string) {
+  const popup = el('div', 'toolbar-popup ' + className)
+  popup.popover = 'auto'
+  trigger.popoverTargetElement = popup
+  function position() {
+    if (!popup.matches(':popover-open')) return
+    const rect = trigger.getBoundingClientRect()
+    const left = rect.left + (rect.width - popup.offsetWidth) / 2
+    popup.style.left = Math.max(6, Math.min(left, innerWidth - popup.offsetWidth - 6)) + 'px'
+    popup.style.top = rect.bottom + 6 + 'px'
+  }
+  popup.addEventListener('toggle', position)
+  window.addEventListener('resize', position)
+  document.body.append(popup)
+  return popup
 }

@@ -67,7 +67,6 @@ export class ImageAdapter implements DocumentAdapter {
       renderEngine: 'native',
       pageCount: 1,
       pages: [{ width: bitmap.width, height: bitmap.height }],
-      defaultTool: 'box',
       supportsTextTool: false,
       supportsVisualTool: true,
       supportsZoom: true,

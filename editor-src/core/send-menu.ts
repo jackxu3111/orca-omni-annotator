@@ -1,3 +1,4 @@
+import { panelRequest } from './channel'
 import { formatDocumentPrompt, formatPageLabel } from '../../shared/prompt'
 import type {
   AnnotatedPageRef,
@@ -43,6 +44,7 @@ export class SendMenu {
   private now = el('input')
   private sendLabel = el('span', 'send-label', '发送批注')
   private sendShort = el('span', 'send-short', '发送')
+  private progress = el('span', 'export-progress')
   private busy = false
   private ready = false
   private hasClearable = false
@@ -54,7 +56,9 @@ export class SendMenu {
     this.send.className = 'send'
     const chevron = icon('chevronDown')
     chevron.classList.add('send-chevron')
-    this.send.append(this.sendLabel, this.sendShort, chevron)
+    this.progress.hidden = true
+    this.progress.setAttribute('aria-live', 'polite')
+    this.send.append(this.sendLabel, this.sendShort, this.progress, chevron)
     this.send.setAttribute('aria-haspopup', 'dialog')
     this.send.setAttribute('aria-expanded', 'false')
 
@@ -219,7 +223,7 @@ export class SendMenu {
     this.body.replaceChildren(loading)
     try {
       const [{ targets, launchers = [], currentWorkspaceSelector, warning }] = await Promise.all([
-        orca.plugin.request('targets.list'),
+        panelRequest(() => orca.plugin.request('targets.list')),
         steerReady
       ])
       if (generation !== this.generation) return
@@ -426,7 +430,9 @@ export class SendMenu {
         ? [1]
         : [...byPage.keys()].sort((a, b) => a - b)
 
+      if (pagesToExport.length > 1) this.progress.hidden = false
       for (const page of pagesToExport) {
+        this.progress.textContent = `导出 ${annotatedPages.length + 1}/${pagesToExport.length}`
         const pageItems = byPage.get(page) ?? []
         const blob = await adapter.renderAnnotatedPagePng(page, pageItems)
         const baseName = (info.fileName || 'Document').replace(/\.[^.]+$/, '')
@@ -436,6 +442,7 @@ export class SendMenu {
         annotatedPages.push({ page, label, imagePath })
       }
 
+      this.progress.textContent = destination === 'copy' ? '复制中' : '发送中'
       const documentPayload: DocumentPromptInput = {
         docKind: info.docKind,
         renderEngine: info.renderEngine,
@@ -461,7 +468,7 @@ export class SendMenu {
         steerNow: this.now.checked,
         documentPayload
       })
-      const result = await orca.plugin.request('annotations.send', request)
+      const result = await panelRequest(() => orca.plugin.request('annotations.send', request))
       this.actions.delivered(snapshot, result.targetLabel, behavior === 'keep')
       this.actions.toast(destination.kind === 'new'
         ? `已启动 ${result.targetLabel} 并发送批注`
@@ -469,6 +476,7 @@ export class SendMenu {
     } catch (error) {
       this.actions.toast('操作失败 · ' + String(error instanceof Error ? error.message : error).slice(0, 160))
     } finally {
+      this.progress.hidden = true
       this.busy = false
       this.send.classList.remove('busy')
       this.syncControls()

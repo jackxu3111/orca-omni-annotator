@@ -1,4 +1,4 @@
-# Omni Annotator v0.2.0
+# Omni Annotator v0.2.1
 
 Universal file annotation for [Orca](https://onorca.dev) (`jackxu3111.omni-annotator`). Review documents with text highlights, visual boxes and pins, threaded comments, and one-click delivery to Orca Chat or Terminal agents.
 
@@ -90,7 +90,7 @@ orca plugin test . --json
 
 ## 中文说明
 
-**Omni Annotator v0.2.0** 是 Orca 的通用文件批注插件，支持图片、PDF、Word、PowerPoint 与 Markdown。可在同一份评审中使用文本高亮和视觉框选/标点，并通过评论线程将结构化反馈发送给 Orca Chat 或 Terminal 智能体。
+**Omni Annotator v0.2.1** 是 Orca 的通用文件批注插件，支持图片、PDF、Word、PowerPoint 与 Markdown。可在同一份评审中使用文本高亮和视觉框选/标点，并通过评论线程将结构化反馈发送给 Orca Chat 或 Terminal 智能体。
 
 ### 支持的文件
 

@@ -19,7 +19,6 @@ export type DocumentMeta = {
   renderEngine: RenderEngine
   pageCount: number
   pages: PageSize[]
-  defaultTool: EditorTool
   supportsTextTool: boolean
   supportsVisualTool: boolean
   supportsZoom: boolean

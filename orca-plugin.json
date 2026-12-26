@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "omni-annotator",
   "name": "Omni Annotator",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Universal file annotation plugin for Orca — dual-mode text selection & visual box/pin annotations with comment threads and one-click send to Orca Chat or Terminal agents. Supports Images, Markdown, PDF, Word (.docx), and PowerPoint (.pptx).",
   "publisher": "jackxu3111",
   "author": {

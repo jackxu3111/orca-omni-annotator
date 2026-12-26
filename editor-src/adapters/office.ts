@@ -57,7 +57,6 @@ export abstract class OfficeAdapter implements DocumentAdapter {
         renderEngine: 'builtin',
         pages,
         pageCount: pages.length,
-        defaultTool: 'text',
         supportsTextTool: true,
         supportsVisualTool: true,
         supportsZoom: true,

@@ -1,3 +1,4 @@
+import { hitPin } from './pin'
 import type {
   Geometry,
   Item,
@@ -222,7 +223,7 @@ export class PageOverlay {
       const { number, item } = this.visualItems[i]
       const shape = this.project(item)
       if (inside(p, badge(shape, number, area, 1))) return { item }
-      if (shape.kind === 'pin' ? Math.hypot(shape.x - p.x, shape.y - p.y) < 11 : inside(p, shape)) return { item }
+      if (shape.kind === 'pin' ? hitPin(shape, p, area.y) : inside(p, shape)) return { item }
     }
   }
 
