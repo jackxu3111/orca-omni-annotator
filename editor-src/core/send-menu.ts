@@ -438,7 +438,7 @@ export class SendMenu {
         const baseName = (info.fileName || 'Document').replace(/\.[^.]+$/, '')
         const exportName = info.pageCount > 1 ? `${baseName}-p${page}.png` : (info.fileName || 'Image.png')
         const imagePath = await upload(blob, exportName, info.filePath)
-        const label = formatPageLabel(info.docKind, page) || '全文'
+        const label = formatPageLabel(info.docKind, page, info.pages[page - 1]?.label) || '全文'
         annotatedPages.push({ page, label, imagePath })
       }
 
