@@ -4,7 +4,7 @@ import * as pdfjsWorker from 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 import { unzipSync } from 'fflate'
 import type { Item, Size, TextAnchor, VisualAnchor, VisualItem } from '../../shared/types'
 import type { AdapterContext, DocumentAdapter, DocumentMeta, EditorTool, FindResult } from '../core/adapter'
-import { drawPin, canvasToPngBlob, drawOverlaysOnCanvas } from '../core/export'
+import { ink, drawPin, canvasToPngBlob, drawOverlaysOnCanvas } from '../core/export'
 import { PageOverlay } from '../core/page-overlay'
 import {
   extractRangeContext, findRangeInContainer, mergeLineRects, rangeToNormRects
@@ -135,7 +135,7 @@ export class PdfAdapter implements DocumentAdapter {
     })
 
     this.scroll = el('div', 'doc-scroll')
-    this.scroll.style.alignItems = 'center'
+    this.scroll.style.alignItems = 'flex-start'
     ctx.stage.prepend(this.scroll)
     this.pages = pdfPages.map((page, index) => {
       const size = pageSizes[index]
@@ -148,9 +148,11 @@ export class PdfAdapter implements DocumentAdapter {
       const textLayerElement = el('div', 'textLayer')
       textLayerElement.style.width = `${size.width}px`
       textLayerElement.style.height = `${size.height}px`
-      const chip = el('span', 'page-chip', String(index + 1))
+      const frame = el('div', 'page-frame')
+      const chip = el('span', 'page-chip', `第 ${index + 1} 页`)
       const host = el('div')
-      element.append(canvas, textLayerElement, chip, host)
+      element.append(canvas, textLayerElement, host)
+      frame.append(chip, element)
 
       const overlay = new PageOverlay(index + 1, size, host, {
         getTool: () => this.tool,
@@ -161,7 +163,7 @@ export class PdfAdapter implements DocumentAdapter {
         onUpdateVisual: item => ctx.onUpdateItem(item),
         enrichVisual: anchor => this.enrichVisual(index, anchor)
       })
-      this.scroll!.append(element)
+      this.scroll!.append(frame)
       return {
         page, element, canvas, textLayerElement, host, overlay, size, rendered: false
       }
@@ -596,7 +598,7 @@ export class PdfAdapter implements DocumentAdapter {
       x * sx, y * sy, width * sx, height * sy,
       0, 0, canvas.width, canvas.height
     )
-    context.strokeStyle = '#ffbd32'
+    context.strokeStyle = ink.accent
     context.lineWidth = 2
     const markerX = (item.x - x) * factor
     const markerY = (item.y - y) * factor

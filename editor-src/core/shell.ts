@@ -147,7 +147,7 @@ export function mountEditorShell(options: ShellOptions) {
   function select(id: string, fromDocument: boolean) {
     selected = id
     highlight()
-    if (fromDocument) sidebar.reveal(id)
+    if (fromDocument) sidebar.reveal(id, false, true)
     else if (id) adapter.revealItem(id)
   }
 
@@ -206,6 +206,8 @@ export function mountEditorShell(options: ShellOptions) {
   const sidebar = new Sidebar({
     get: () => history.current,
     getDocKind: () => adapter.docKind,
+    getPageLabel: page => current?.info.pages[page - 1]?.label,
+    supportsText: () => !!current?.meta.supportsTextTool,
     renderThumbnail: item => adapter.renderThumbnail(item),
     commit,
     select: id => select(id, false),
@@ -276,11 +278,16 @@ export function mountEditorShell(options: ShellOptions) {
     button('放大 · ⌘+', () => adapter.zoom?.(1.18), 'plus')
   )
 
-  const pageNav = button('翻页或跳转', () => {}, 'chevronDown')
+  const stageDock = el('div', 'stage-dock')
+  stageDock.hidden = true
+  stageDock.setAttribute('role', 'group')
+  stageDock.setAttribute('aria-label', '视图控制')
+  const pages = el('div', 'group pages')
+  const pageNav = button('翻页或跳转', () => {})
   pageNav.className = 'page-counter'
   const pageLabel = el('span')
-  pageNav.prepend(pageLabel)
-  const pagePopup = toolbarPopup(pageNav, 'page-nav')
+  pageNav.replaceChildren(pageLabel)
+  const pagePopup = toolbarPopup(pageNav, 'page-nav', 'above')
   const prevPageBtn = button('上一页', () => adapter.goToPage?.(Math.max(1, currentPage - 1)), 'prev')
   const pageInput = el('input')
   pageInput.type = 'text'
@@ -298,7 +305,9 @@ export function mountEditorShell(options: ShellOptions) {
       pagePopup.hidePopover()
     }
   }
-  pagePopup.append(prevPageBtn, pageInput, pageTotal, nextPageBtn)
+  pages.append(prevPageBtn, pageNav, nextPageBtn)
+  stageDock.append(zoom, pages)
+  pagePopup.append(pageInput, pageTotal)
   pagePopup.addEventListener('toggle', () => {
     if (pagePopup.matches(':popover-open')) {
       pageInput.value = String(currentPage)
@@ -307,19 +316,20 @@ export function mountEditorShell(options: ShellOptions) {
     }
   })
   function updatePage(page: number, total: number) {
-    pageNav.hidden = total <= 1
-    if (pageNav.hidden) pagePopup.hidePopover()
-    pageLabel.textContent = page + '/' + total
+    pages.hidden = total <= 1 || !adapter.goToPage
+    stageDock.hidden = !current || (pages.hidden && zoom.hidden)
+    if (pages.hidden && pagePopup.matches(':popover-open')) pagePopup.hidePopover()
+    pageLabel.textContent = page + ' / ' + total
     pageNav.setAttribute('aria-label', `第 ${page} 页，共 ${total} 页，翻页或跳转`)
-    pageInput.value = String(page)
+    if (document.activeElement !== pageInput) pageInput.value = String(page)
     pageTotal.textContent = '/ ' + total
     prevPageBtn.disabled = page <= 1
     nextPageBtn.disabled = page >= total
   }
-  pageNav.hidden = true
 
   const status = el('div', 'status'), file = el('span'), stats = el('small')
-  status.append(file, stats)
+  const typeLabel: Record<string, string> = { image: 'IMG', markdown: 'MD', spreadsheet: 'XLSX' }
+  status.append(el('b', 'file-type', typeLabel[adapter.docKind] ?? adapter.docKind.toUpperCase()), file, stats)
 
   const actions = el('div', 'group actions')
   const findBtn = button('查找 · ⌘F', () => toggleFindBar(true), 'search')
@@ -341,7 +351,7 @@ export function mountEditorShell(options: ShellOptions) {
     if (e.target instanceof Element && e.target.closest('button')) extra.hidePopover()
   })
   actions.append(findBtn, panel, more, menu.send)
-  toolbar.append(tools, controls, zoom, pageNav, status, actions)
+  toolbar.append(status, tools, controls, actions)
 
   // --- Find Bar ---
   const findInput = el('input')
@@ -415,9 +425,9 @@ export function mountEditorShell(options: ShellOptions) {
       : info.docKind === 'markdown'
         ? 'Markdown'
         : `${info.pageCount} 页`
-    stats.textContent = `${dimText} · ${items.length} 个批注`
+    stats.textContent = dimText
     sidebar.reset(info.sha256, info.docKind)
-    sidebar.sync()
+    sidebar.sync(currentPage, info.pageCount)
     highlight()
   }
 
@@ -449,7 +459,7 @@ export function mountEditorShell(options: ShellOptions) {
     button('清空旧批注开始新一轮', () => { if (pending) activate(pending, false) }),
     button('保留旧批注叠加复核', () => { if (pending) activate(pending, true) })
   )
-  stage.append(loading, selectionPill)
+  stage.append(loading, stageDock, selectionPill)
   main.append(stage, resizer, sidebar.node)
   document.body.append(toolbar, findBar, banner, main, message)
   applyDock(dock, false)
@@ -600,6 +610,7 @@ export function mountEditorShell(options: ShellOptions) {
     onPageChange: (page, total) => {
       currentPage = page
       updatePage(page, total)
+      sidebar.setPage(page, total)
     },
     onMetaChange: meta => {
       if (!current) return
@@ -733,7 +744,10 @@ export function mountEditorShell(options: ShellOptions) {
     else if (key === 'r' && current?.meta.supportsVisualTool) setTool('box')
     else if (key === 'p' && current?.meta.supportsVisualTool) setTool('pin')
     else if (key === 'v') setTool('select')
-    else if (key === ' ') adapter.setSpacePan?.(true)
+    else if ((key === 'pageup' || key === 'pagedown') && current && !pages.hidden) {
+      const next = currentPage + (key === 'pageup' ? -1 : 1)
+      adapter.goToPage?.(Math.max(1, Math.min(current.info.pageCount, next)))
+    } else if (key === ' ') adapter.setSpacePan?.(true)
     else if (key === 'backspace' || key === 'delete') {
       if (selected) commit(removeItem(history.current, selected))
     } else return

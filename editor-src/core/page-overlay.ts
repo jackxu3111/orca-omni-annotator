@@ -62,6 +62,7 @@ export class PageOverlay {
   readonly canvas = document.createElement('canvas')
   private ctx = this.canvas.getContext('2d')!
   private cssSize: Size = { width: 1, height: 1 }
+  private reviewItems?: Item[]
   private visualItems: { number: number; item: VisualItem }[] = []
   private textItems: { number: number; item: TextItem }[] = []
   private selected = ''
@@ -97,6 +98,7 @@ export class PageOverlay {
 
   setPageSize(size: Size) {
     this.pageSize = size
+    this.renderHitTargets()
     this.draw()
   }
 
@@ -114,6 +116,17 @@ export class PageOverlay {
   sync(allItems: Item[], selected: string, hovered: string) {
     this.selected = selected
     this.hovered = hovered
+    // Hover and selection must not replace the button under the pointer.
+    if (this.reviewItems === allItems) {
+      this.textItems.forEach(({ item }, i) => {
+        const group = this.highlights.children[i]
+        group.classList.toggle('selected', item.id === selected)
+        group.classList.toggle('active', item.id === selected || item.id === hovered)
+      })
+      this.draw()
+      return
+    }
+    this.reviewItems = allItems
     this.visualItems = []
     this.textItems = []
     allItems.forEach((item, index) => {
@@ -137,6 +150,8 @@ export class PageOverlay {
     this.canvas.width = Math.max(1, Math.round(w * dpr))
     this.canvas.height = Math.max(1, Math.round(h * dpr))
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    this.renderHitTargets()
+    this.renderTextHighlights()
     this.draw()
   }
 
@@ -177,14 +192,19 @@ export class PageOverlay {
         mark.onpointerenter = () => this.callbacks.onHover(item.id)
         mark.onpointerleave = () => this.callbacks.onHover('')
         mark.onclick = e => { e.stopPropagation(); this.callbacks.onSelect(item.id) }
-        if (idx === 0) {
-          const pinBadge = el('button', 'omni-text-badge', '#' + number)
-          pinBadge.type = 'button'
-          pinBadge.title = `选中文本批注 #${number}`
-          pinBadge.onpointerenter = () => this.callbacks.onHover(item.id)
-          pinBadge.onpointerleave = () => this.callbacks.onHover('')
-          pinBadge.onclick = e => { e.stopPropagation(); this.callbacks.onSelect(item.id) }
-          mark.append(pinBadge)
+        if (idx === item.rects.length - 1) {
+          const textBadge = el('button', 'omni-text-badge', '#' + number)
+          // Stay on the selected line and pull the badge inside at the right edge.
+          if ((1 - r.x - r.w) * this.cssSize.width < 12 + String(number).length * 7) {
+            textBadge.style.right = '0'
+            textBadge.style.left = 'auto'
+          }
+          textBadge.type = 'button'
+          textBadge.title = `选中文本批注 #${number}`
+          textBadge.onpointerenter = () => this.callbacks.onHover(item.id)
+          textBadge.onpointerleave = () => this.callbacks.onHover('')
+          textBadge.onclick = e => { e.stopPropagation(); this.callbacks.onSelect(item.id) }
+          mark.append(textBadge)
         }
         group.append(mark)
       })

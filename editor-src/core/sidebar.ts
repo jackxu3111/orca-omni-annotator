@@ -6,6 +6,8 @@ import { button, el, field, grow, icon } from './ui'
 type Actions = {
   get(): Review
   getDocKind(): DocKind
+  getPageLabel(page: number): string | undefined
+  supportsText(): boolean
   renderThumbnail(item: VisualItem): Promise<HTMLCanvasElement | null> | HTMLCanvasElement | null
   commit(next: Review, merge?: boolean): void
   select(id: string): void
@@ -17,60 +19,132 @@ type Card = {
   item: Item
   input: HTMLTextAreaElement
   badge: HTMLElement
+  compose: HTMLElement
   edit?: { id: string; input: HTMLTextAreaElement }
+}
+
+type Filter = 'all' | 'unsent' | 'page'
+
+export function sidebarRows(items: Item[], filter: Filter, currentPage: number) {
+  return items.map((item, i) => ({ item, number: i + 1, page: item.page ?? 1 }))
+    .filter(row => filter === 'all' || (filter === 'page' ? row.page === currentPage : !row.item.sentAt))
+    .sort((a, b) => a.page - b.page)
+}
+
+export function showComposer(item: Item, selected: string, draft: string) {
+  return item.id === selected || !item.comments.length || !!draft.trim()
+}
+
+export function noteExpanded(value: string, editing: boolean) {
+  return editing || !!value.trim()
+}
+
+export function itemSummary(item: Item, pageLabel: string) {
+  const snippet = item.kind === 'text' ? item.quote : item.extractedText
+  return item.semanticTarget?.trim() || item.sourceRange?.heading?.trim() || pageLabel ||
+    snippet?.trim().slice(0, 60) || (item.kind === 'box' ? '框选区域' : item.kind === 'pin' ? '标记位置' : '文本选区')
 }
 
 export class Sidebar {
   readonly node = el('aside')
   private note = field('对整份文件的修改要求…')
+  private addNote = button('+ 添加全局说明（可选）', () => {
+    this.updateNote(true)
+    grow(this.note)
+    this.note.focus()
+  })
+  private filters = el('div', 'filters')
+  private filter: Filter = 'all'
+  private page = 1
+  private total = 1
+  private groups = new Map<number, HTMLElement>()
+  private noMatches = el('div', 'no-matches')
   private list = el('section', 'list')
-  private emptyTitle = el('strong', '', '在文件上标出需要修改的位置')
-  private emptyHint1 = el('div', '', '划选文字添加批注 (T) · 拖拽画框 (R) · 打点 (P)')
-  private emptyHint2 = el('div', '', '⌘⇧Enter 一键发送给 Agent')
+  private hints = el('div', 'hints')
+  private selected = ''
   private cards = new Map<string, Card>()
   private docKey = ''
   private merge = false
 
   constructor(private actions: Actions) {
     const top = el('div', 'note')
-    top.append(el('strong', '', '全局说明'), this.note)
+    top.append(this.addNote, this.note)
     this.note.oninput = () => {
       this.actions.commit({ ...actions.get(), globalNote: this.note.value }, this.merge)
       this.merge = true
     }
-    this.note.onblur = () => { this.merge = false }
+    this.note.onblur = () => { this.merge = false; this.updateNote(false) }
+    this.updateNote(false)
+    this.filters.hidden = true
+    for (const key of ['all', 'unsent', 'page'] as const) {
+      const btn = button('', () => { this.filter = key; this.sync() })
+      btn.dataset.filter = key
+      this.filters.append(btn)
+    }
     const empty = el('div', 'empty')
     const art = el('div', 'art')
     art.append(icon('box'), icon('pin'))
-    empty.append(art, this.emptyTitle, this.emptyHint1, this.emptyHint2)
-    this.node.append(top, this.list, empty)
+    empty.append(art, el('strong', '', '标出需要修改的位置'), this.hints)
+    this.node.append(top, this.filters, this.list, empty)
+  }
+
+  private updateNote(editing: boolean) {
+    this.addNote.hidden = noteExpanded(this.note.value, editing)
+    this.note.hidden = !this.addNote.hidden
+    this.addNote.setAttribute('aria-expanded', String(this.addNote.hidden))
   }
 
   reset(docKey: string, docKind: DocKind) {
+    if (this.docKey === docKey && this.hints.dataset.text === String(this.actions.supportsText())) return
     if (this.docKey !== docKey) {
       this.docKey = docKey
+      this.filter = 'all'
       this.list.replaceChildren()
       this.cards.clear()
+      this.groups.clear()
     }
-    if (docKind === 'image') {
-      this.note.placeholder = '对整张图的要求…'
-      this.emptyTitle.textContent = '在图上标出需要修改的位置'
-      this.emptyHint1.textContent = '拖拽画框 (R) · 点选打点 (P)'
-      this.emptyHint2.textContent = '空格拖动画布 · ⌘⇧Enter 发送'
-    } else {
-      this.note.placeholder = '对整份文档的修改要求…'
-      this.emptyTitle.textContent = '划选文字或画框标出需要修改的位置'
-      this.emptyHint1.textContent = '划选文字 (T) · 拖拽画框 (R) · 点选打点 (P)'
-      this.emptyHint2.textContent = '⌘F 查找 · ⌘⇧Enter 发送给 Agent'
+    this.note.placeholder = docKind === 'image' ? '对整张图的要求…' : '对整份文档的修改要求…'
+    this.hints.dataset.text = String(this.actions.supportsText())
+    this.hints.replaceChildren()
+    const hint = (key: string, text: string) => {
+      const row = el('div')
+      row.append(text, el('kbd', '', key))
+      this.hints.append(row)
     }
+    hint('R', '拖拽画框')
+    hint('P', '打点标记')
+    if (this.actions.supportsText()) hint('T', '划选文字')
+    hint('⌘⇧Enter', '发送给 Agent')
   }
 
-  sync() {
+  setPage(page: number, total: number) {
+    if (this.total !== total || (this.page !== page && this.filter === 'page')) this.sync(page, total)
+    else this.page = page
+  }
+
+  private pageLabel(page: number) {
+    return formatPageLabel(this.actions.getDocKind(), page, this.actions.getPageLabel(page))
+  }
+
+  sync(page = this.page, total = this.total) {
+    this.page = page
+    this.total = total
     const { items, globalNote } = this.actions.get()
     if (globalNote !== this.note.value) {
       this.note.value = globalNote
       this.merge = false
-      grow(this.note)
+    }
+    this.updateNote(document.activeElement === this.note)
+    if (!this.note.hidden) grow(this.note)
+    if (!items.length || (total <= 1 && this.filter === 'page')) this.filter = 'all'
+    this.filters.hidden = !items.length
+    const labels = { all: `全部 (${items.length})`, unsent: `未发送 (${items.filter(i => !i.sentAt).length})`, page: '当前页' }
+    for (const btn of Array.from(this.filters.querySelectorAll('button'))) {
+      const key = btn.dataset.filter as Filter
+      btn.textContent = btn.title = labels[key]
+      btn.setAttribute('aria-label', labels[key])
+      btn.hidden = key === 'page' && total <= 1
+      btn.setAttribute('aria-pressed', String(this.filter === key))
     }
     const ids = new Set(items.map(i => i.id))
     for (const [id, card] of this.cards) {
@@ -79,27 +153,63 @@ export class Sidebar {
         this.cards.delete(id)
       }
     }
-    items.forEach((item, i) => {
+    // Keep filtered cards and their drafts alive, but out of the layout.
+    const rows = sidebarRows(items, this.filter, page)
+    const visible = new Set(rows.map(row => row.item.id))
+    for (const item of items) {
       const old = this.cards.get(item.id)
       const card = old?.item === item ? old : this.makeCard(item, old?.input.value)
       if (old && card !== old) old.node.replaceWith(card.node)
-      if (this.list.children[i] !== card.node) this.list.insertBefore(card.node, this.list.children[i] || null)
-      card.badge.textContent = '#' + (i + 1)
+      card.node.hidden = !visible.has(item.id)
       this.cards.set(item.id, card)
-      if (card !== old && card.input.value) grow(card.input)
+    }
+    const order: HTMLElement[] = []
+    const grouped = new Set<number>()
+    for (const { item, number, page } of rows) {
+      if (total > 1 && !grouped.has(page)) {
+        const heading = this.groups.get(page) ?? el('div', 'page-group')
+        heading.textContent = this.pageLabel(page)
+        this.groups.set(page, heading)
+        grouped.add(page)
+        order.push(heading)
+      }
+      const card = this.cards.get(item.id)!
+      card.badge.textContent = '#' + number
+      order.push(card.node)
+    }
+    for (const [page, heading] of this.groups) {
+      if (!grouped.has(page)) { heading.remove(); this.groups.delete(page) }
+    }
+    if (items.length && !rows.length) {
+      this.noMatches.textContent = this.filter === 'page' ? '当前页暂无批注' : '暂无未发送的批注'
+      order.push(this.noMatches)
+    } else this.noMatches.remove()
+    order.forEach((node, i) => {
+      if (this.list.children[i] !== node) this.list.insertBefore(node, this.list.children[i] ?? null)
     })
-  }
-
-  highlight(selected: string, hover: string) {
-    for (const [id, { node }] of this.cards) {
-      node.classList.toggle('selected', id === selected)
-      node.classList.toggle('hover', id === hover)
+    for (const { item } of rows) {
+      const card = this.cards.get(item.id)!
+      if (card.input.value) grow(card.input)
     }
   }
 
-  reveal(id: string, focus = false) {
+  highlight(selected: string, hover: string) {
+    this.selected = selected
+    for (const [id, card] of this.cards) {
+      card.node.classList.toggle('selected', id === selected)
+      card.node.classList.toggle('hover', id === hover)
+      card.compose.hidden = !showComposer(card.item, selected, card.input.value)
+    }
+  }
+
+  reveal(id: string, focus = false, explicit = false) {
     const card = this.cards.get(id)
     if (!card || this.node.hidden) return
+    if (card.node.hidden) {
+      if (!focus && !explicit) return
+      this.filter = 'all'
+      this.sync()
+    }
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
     card.node.scrollIntoView({ behavior: reduced || focus ? 'instant' : 'smooth', block: 'nearest', inline: 'nearest' })
     if (focus) {
@@ -137,8 +247,7 @@ export class Sidebar {
   }
 
   private formatReadout(item: Item): string {
-    const docKind = this.actions.getDocKind()
-    const pageLabel = formatPageLabel(docKind, item.page ?? 1)
+    const pageLabel = this.pageLabel(item.page ?? 1)
     const lineLabel = item.sourceRange
       ? (item.sourceRange.startLine === item.sourceRange.endLine
           ? `L${item.sourceRange.startLine}`
@@ -156,12 +265,11 @@ export class Sidebar {
     const { actions } = this, id = item.id
     const node = el('article')
     const head = el('header')
-    const badge = el('b', 'badge')
-    const kindText = item.kind === 'text' ? '文本' : item.kind === 'box' ? 'Box' : 'Pin'
-    const coords = this.formatReadout(item)
-    const readout = el('span', 'coord', coords)
-    readout.title = coords
-    head.append(badge, el('span', 'kind', kindText), readout)
+    const badge = el('b', 'badge badge-' + item.kind)
+    const summary = itemSummary(item, this.pageLabel(item.page ?? 1))
+    const readout = el('span', 'coord', summary)
+    readout.title = [...new Set([summary, this.formatReadout(item)])].join(' · ')
+    head.append(badge, readout)
     if (item.orphaned) head.append(el('span', 'orphan-badge', '已变动'))
     if (item.sentAt) head.append(el('span', 'sent', '已发送'))
     const del = button('删除批注', () => actions.commit(removeItem(actions.get(), id)), 'trash')
@@ -187,7 +295,9 @@ export class Sidebar {
     }
 
     const input = field('添加批注…', draft)
-    const card: Card = { node, item, input, badge }
+    const compose = el('div', 'compose')
+    compose.hidden = !showComposer(item, this.selected, draft)
+    const card: Card = { node, item, input, badge, compose }
     for (const comment of item.comments) this.comment(card, comment)
     const submit = () => {
       if (!input.value.trim()) return
@@ -202,13 +312,17 @@ export class Sidebar {
         submit()
       }
     }
-    const compose = el('div', 'compose')
     compose.append(input, button('添加批注 · Enter', submit, 'enter'))
     node.append(compose)
     node.onpointerenter = () => actions.hover(id)
     node.onpointerleave = () => actions.hover('')
     node.onpointerdown = e => { if (!(e.target as Element).closest('button')) actions.select(id) }
-    input.onfocus = () => actions.select(id)
+    node.onclick = e => {
+      if (!(e.target as Element).closest('button, textarea') && !window.getSelection()?.toString()) {
+        input.focus({ preventScroll: true })
+      }
+    }
+    input.onfocus = () => { if (this.selected !== id) actions.select(id) }
     return card
   }
 

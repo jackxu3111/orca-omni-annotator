@@ -153,11 +153,12 @@ export class PptxAdapter extends OfficeAdapter {
         content.append(handle.element)
 
         const chip = el('span', 'page-chip', `Slide ${index + 1}`)
-        chip.style.userSelect = 'none'
-        card.append(content, chip)
+        const frame = el('div', 'page-frame')
+        card.append(content)
+        frame.append(chip, card)
+        wrap.append(frame)
         cards.push(card)
       }
-      wrap.append(...cards)
     } catch (err) {
       dispose()
       throw err

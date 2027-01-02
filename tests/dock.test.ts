@@ -1,4 +1,5 @@
 import { assert, test } from 'orca/testing'
+import { styles } from '../editor-src/core/styles'
 import {
   clampDockSize,
   defaultDock,
@@ -64,4 +65,13 @@ test('parseDockSizes and serializeDockSizes filter invalid values cleanly', () =
   assert.deepEqual(serialized, { right: 320 })
   assert.equal('bottom' in serialized, false)
   assert.deepEqual(serializeDockSizes({ right: -10, bottom: 0 }), {})
+})
+
+test('view controls stay centered on the stage even with a narrow right dock', () => {
+  const dock = styles.match(/\.stage-dock\s*\{([^}]+)\}/)?.[1] ?? ''
+  for (const rule of ['position:absolute', 'left:50%', 'translateX(-50%)', 'bottom:', 'backdrop-filter:blur(12px)']) {
+    assert.ok(dock.includes(rule), rule)
+  }
+  assert.ok(styles.includes('container-type:inline-size'))
+  assert.ok(styles.includes('.stage-dock:has(.pages:not([hidden])) .zoom'))
 })

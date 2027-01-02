@@ -24,10 +24,13 @@ function above(...selectors: string[]) {
 }
 
 test('renderer stacking contexts stop at the page, scroll area and editor boundaries', () => {
-  for (const selector of ['main', '.stage', '.doc-scroll', '.doc-page', '.pptx-slide',
+  for (const selector of ['main', '.stage', '.doc-scroll', '.page-frame', '.doc-page', '.pptx-slide',
     '.pptx-slide-content', '.docx-builtin-wrap section.docx', '.docx-builtin-wrap .docx-wrapper']) {
     assert.equal(property(selector, 'isolation'), 'isolate', selector)
   }
+  assert.equal(property('.page-chip', 'position'), 'relative')
+  assert.equal(property('.page-chip', 'display'), 'block')
+  assert.equal(property('.doc-page', 'overflow'), 'hidden')
   above('.omni-overlay-host', '.page-chip', '.textLayer')
   for (const selector of ['.page-chip', '.omni-overlay-host', '.omni-visual-hits']) {
     assert.equal(property(selector, 'pointer-events'), 'none', selector)
@@ -36,7 +39,8 @@ test('renderer stacking contexts stop at the page, scroll area and editor bounda
 })
 
 test('selection floats above documents and the send dialog clears both dock layouts', () => {
-  above('.omni-selection-pill', '.doc-scroll')
+  above('.popover', '.omni-selection-pill', '.stage-dock', '.doc-scroll')
+  above('.stage-dock', '.stage > canvas')
   above('.popover', '.resizer', 'aside', '.stage')
   above('.toast', '.manual', '.popover', '.omni-selection-pill', '.toolbar', 'main')
   assert.equal(property('.popover', 'position'), 'fixed')
@@ -49,7 +53,7 @@ test('the first press outside an open send dialog cannot start a document gestur
   assert.equal(property(shield, 'content'), "''")
   assert.equal(property(shield, 'position'), 'absolute')
   assert.equal(property(shield, 'inset'), '0')
-  above(shield, '.doc-scroll')
+  above(shield, '.stage-dock', '.doc-scroll')
   above(shield, '.stage > canvas')
   assert.equal(property(open + ' .omni-selection-pill', 'display'), 'none')
 })

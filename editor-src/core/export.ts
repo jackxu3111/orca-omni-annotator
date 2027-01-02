@@ -1,81 +1,99 @@
-import { pinDirection, pinOutline } from './pin'
+import { pinCenter, pinDirection, pinOutline, pinRadius } from './pin'
 import { uploadRequest } from './channel'
 import type { Geometry, Item, Size, VisualItem } from '../../shared/types'
 import { clamp } from '../../shared/state'
 import type { Bitmap } from './hash'
 
 // These ink colors belong to the exported pixels. They remain consistent on any theme.
-export const ink = { accent: '#ffbd32', dark: '#191a21', light: '#ffffff', active: '#54e1ff' }
-const pinInk = { normal: '#526b90', active: '#234cc0', shadow: 'rgba(18, 35, 68, 0.25)' }
+export const ink = {
+  accent: '#F59E0B', active: '#D97706', halo: 'rgba(245, 158, 11, 0.28)',
+  pin: '#2563EB', pinActive: '#1D4ED8', text: '#10B981',
+  dark: '#191a21', light: '#ffffff'
+}
 type Context = CanvasRenderingContext2D
 export type Rect = { x: number; y: number; w: number; h: number }
 
 export function badge(shape: Geometry, number: number, area: Rect, unit: number): Rect {
+  if (shape.kind === 'pin') {
+    const radius = pinRadius * unit
+    return { x: shape.x - radius, y: pinCenter(shape.y, area.y, unit) - radius, w: 2 * radius, h: 2 * radius }
+  }
   const w = Math.min(area.w, (17 + String(number).length * 7) * unit), h = Math.min(area.h, 18 * unit)
-  const pin = shape.kind === 'pin'
-  let x = shape.x + (pin ? 11 : 0) * unit
-  let y = shape.y - (pin ? h / 2 + 11 * unit * pinDirection(shape.y, area.y, unit) : h + 4 * unit)
-  if (pin && x + w > area.x + area.w) x = shape.x - w - 11 * unit
-  if (!pin && y < area.y) y = shape.y + 4 * unit
+  const x = shape.x
+  let y = shape.y - h - 4 * unit
+  if (y < area.y) y = shape.y + 4 * unit
   return { x: clamp(x, area.x + area.w - w, area.x), y: clamp(y, area.y + area.h - h, area.y), w, h }
 }
 
 let pinPath: Path2D | undefined
-export function drawPin(ctx: Context, x: number, y: number, top = 0, unit = 1, color = pinInk.normal) {
+export function drawPin(ctx: Context, x: number, y: number, top = 0, unit = 1, color = ink.pin, label?: number | string) {
   pinPath ??= new Path2D(pinOutline)
   ctx.save()
   ctx.translate(x, y)
-  ctx.scale(unit, unit * pinDirection(y, top, unit))
-  ctx.translate(-12, -21)
+  ctx.scale(unit, unit)
+  ctx.save()
+  ctx.scale(1, pinDirection(y, top, unit))
   ctx.lineJoin = 'round'
-  ctx.shadowColor = pinInk.shadow
-  ctx.shadowBlur = 3 * unit
+  if (color === ink.pinActive) {
+    ctx.strokeStyle = 'rgba(37, 99, 235, .28)'
+    ctx.lineWidth = 7
+    ctx.stroke(pinPath)
+  }
+  ctx.shadowColor = 'rgba(18, 35, 68, .32)'
+  ctx.shadowBlur = 4 * unit
   ctx.fillStyle = color
   ctx.fill(pinPath)
   ctx.shadowColor = 'transparent'
   ctx.strokeStyle = ink.light
-  ctx.lineWidth = 1
+  ctx.lineWidth = 1.5
   ctx.stroke(pinPath)
+  ctx.restore()
+  const cy = (pinCenter(y, top, unit) - y) / unit
   ctx.fillStyle = ink.light
-  ctx.beginPath()
-  ctx.arc(12, 10, 2.5, 0, Math.PI * 2)
-  ctx.fill()
+  if (label != null) {
+    ctx.font = '700 12px system-ui'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(String(label), 0, cy + .5, 17)
+  } else {
+    ctx.beginPath()
+    ctx.arc(0, cy, 3, 0, Math.PI * 2)
+    ctx.fill()
+  }
   ctx.restore()
 }
 
 export function overlay(ctx: Context, shape: Geometry, number: number, area: Rect, unit: number, active = false) {
-  const pin = shape.kind === 'pin'
-  const color = pin
-    ? (active ? pinInk.active : pinInk.normal)
-    : (active ? ink.active : ink.accent)
   const { x, y } = shape
+  if (shape.kind === 'pin') {
+    drawPin(ctx, x, y, area.y, unit, active ? ink.pinActive : ink.pin, number)
+    return
+  }
+  const color = active ? ink.active : ink.accent
   ctx.save()
   ctx.lineJoin = 'round'
   ctx.beginPath()
-  if (shape.kind === 'box') {
-    ctx.roundRect(x, y, shape.w, shape.h, Math.min(2 * unit, shape.w / 4, shape.h / 4))
-    ctx.fillStyle = color + (active ? '1c' : '0e')
-    ctx.fill()
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)'
-    ctx.shadowBlur = 3 * unit
-    ctx.strokeStyle = color
-    ctx.lineWidth = (active ? 2 : 1.5) * unit
+  ctx.roundRect(x, y, shape.w, shape.h, Math.min(2 * unit, shape.w / 4, shape.h / 4))
+  ctx.fillStyle = color + (active ? '1c' : '0e')
+  ctx.fill()
+  if (active) {
+    ctx.strokeStyle = ink.halo
+    ctx.lineWidth = 7 * unit
     ctx.stroke()
-    ctx.shadowColor = 'transparent'
-    ctx.shadowBlur = 0
-  } else {
-    drawPin(ctx, x, y, area.y, unit, color)
   }
+  ctx.strokeStyle = color
+  ctx.lineWidth = (active ? 2 : 1.5) * unit
+  ctx.stroke()
   const b = badge(shape, number, area, unit)
   ctx.beginPath()
   ctx.roundRect(b.x, b.y, b.w, b.h, 4 * unit)
-  ctx.shadowColor = pin ? pinInk.shadow : 'rgba(0, 0, 0, 0.35)'
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.35)'
   ctx.shadowBlur = 3 * unit
   ctx.fillStyle = color
   ctx.fill()
   ctx.shadowColor = 'transparent'
   ctx.shadowBlur = 0
-  ctx.fillStyle = pin ? ink.light : ink.dark
+  ctx.fillStyle = active ? ink.light : ink.dark
   ctx.font = '600 ' + 11 * unit + 'px system-ui'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'

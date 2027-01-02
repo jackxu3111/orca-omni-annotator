@@ -239,6 +239,7 @@ class BuiltinPages {
   zoom(factor: number) {
     this.scale = Math.max(0.1, Math.min(5, this.scale * factor))
     this.wrap.style.zoom = String(this.scale)
+    this.wrap.style.setProperty('--page-inverse-scale', String(1 / this.scale))
     // PageOverlay consumes client-space pointer deltas. Keep its host in screen CSS pixels.
     for (const { host } of this.pages) host.style.zoom = String(1 / this.scale)
     this.ctx.onZoomChange(this.scale)

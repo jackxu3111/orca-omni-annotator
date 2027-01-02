@@ -127,7 +127,7 @@ export function field(label: string, value = '') {
 }
 
 // Use the browser's top layer so toolbar overflow never clips these controls.
-export function toolbarPopup(trigger: HTMLButtonElement, className: string) {
+export function toolbarPopup(trigger: HTMLButtonElement, className: string, placement: 'above' | 'below' = 'below') {
   const popup = el('div', 'toolbar-popup ' + className)
   popup.popover = 'auto'
   trigger.popoverTargetElement = popup
@@ -136,8 +136,12 @@ export function toolbarPopup(trigger: HTMLButtonElement, className: string) {
     const rect = trigger.getBoundingClientRect()
     const left = rect.left + (rect.width - popup.offsetWidth) / 2
     popup.style.left = Math.max(6, Math.min(left, innerWidth - popup.offsetWidth - 6)) + 'px'
-    popup.style.top = rect.bottom + 6 + 'px'
+    const top = placement === 'above' ? rect.top - popup.offsetHeight - 6 : rect.bottom + 6
+    popup.style.top = Math.max(6, top) + 'px'
   }
+  popup.addEventListener('beforetoggle', event => {
+    if ((event as ToggleEvent).newState === 'open') requestAnimationFrame(position)
+  })
   popup.addEventListener('toggle', position)
   window.addEventListener('resize', position)
   document.body.append(popup)
