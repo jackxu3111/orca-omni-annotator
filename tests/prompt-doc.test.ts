@@ -297,3 +297,60 @@ test('formatDocumentPrompt keeps exact v0.1.0 image prompt output for single-pag
     items
   }))
 })
+
+test('formatDocumentPrompt renders spreadsheet, html, and svg semantic targets cleanly', () => {
+  const sheetPrompt = formatDocumentPrompt({
+    docKind: 'spreadsheet',
+    renderEngine: 'builtin',
+    filePath: '/workspace/data/q4.xlsx',
+    pageCount: 2,
+    pages: [{ width: 900, height: 500, label: 'Revenue' }, { width: 900, height: 400, label: 'Costs' }],
+    globalNote: '',
+    annotatedPages: [],
+    items: [
+      {
+        id: 's1',
+        kind: 'text',
+        page: 1,
+        quote: '128,400',
+        prefix: 'Q4',
+        suffix: 'USD',
+        rects: [{ x: 0.2, y: 0.3, w: 0.1, h: 0.04 }],
+        semanticTarget: 'Revenue!B4:C4',
+        comments: [{ id: 'c1', text: '复核汇率换算', createdAt: 1 }]
+      }
+    ]
+  })
+  assert.ok(sheetPrompt.includes('- 文档类型：电子表格（共 2 个工作表 · 渲染引擎：内置纯前端渲染）'))
+  assert.ok(sheetPrompt.includes('1. [#1 文本批注 · 工作表「Revenue」]'))
+  assert.ok(sheetPrompt.includes('- 目标定位：`Revenue!B4:C4`'))
+  assert.ok(!sheetPrompt.includes('批注 PNG'))
+
+  const htmlPrompt = formatDocumentPrompt({
+    docKind: 'html',
+    filePath: '/workspace/mock/index.html',
+    pageCount: 1,
+    pages: [{ width: 1024, height: 768 }],
+    globalNote: '',
+    annotatedPages: [{ page: 1, label: '全文', imagePath: '/tmp/index.png' }],
+    items: [
+      {
+        id: 'h1',
+        kind: 'box',
+        x: 100,
+        y: 80,
+        w: 240,
+        h: 48,
+        page: 1,
+        pageWidth: 1024,
+        pageHeight: 768,
+        semanticTarget: 'header.hero > button#cta-primary',
+        extractedText: 'Get Started',
+        comments: [{ id: 'c2', text: '增大左右内边距', createdAt: 2 }]
+      }
+    ]
+  })
+  assert.ok(htmlPrompt.includes('- 文档类型：HTML 网页\n'))
+  assert.ok(htmlPrompt.includes('- 目标定位：`header.hero > button#cta-primary`'))
+  assert.ok(htmlPrompt.includes('- 框内参考文字：`Get Started`'))
+})

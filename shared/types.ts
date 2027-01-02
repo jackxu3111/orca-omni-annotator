@@ -1,7 +1,7 @@
 export type Point = { x: number; y: number }
 export type Size = { width: number; height: number }
 
-export type DocKind = 'image' | 'markdown' | 'pdf' | 'docx' | 'pptx'
+export type DocKind = 'image' | 'svg' | 'markdown' | 'pdf' | 'docx' | 'pptx' | 'spreadsheet' | 'html'
 export type RenderEngine = 'native' | 'builtin'
 
 export type NormRect = { x: number; y: number; w: number; h: number }
@@ -14,6 +14,7 @@ export type VisualAnchor = Geometry & {
   pageWidth?: number
   pageHeight?: number
   extractedText?: string
+  semanticTarget?: string
   sourceRange?: SourceRange
 }
 
@@ -24,6 +25,7 @@ export type TextAnchor = {
   prefix: string
   suffix: string
   rects: NormRect[]
+  semanticTarget?: string
   sourceRange?: SourceRange
 }
 
