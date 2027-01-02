@@ -43,10 +43,13 @@ export function formatAnnotationPrompt(input: AnnotationPromptInput) {
 
 const docLabels: Record<DocKind, string> = {
   image: '图片',
+  svg: 'SVG 矢量图',
   markdown: 'Markdown',
   pdf: 'PDF',
   docx: 'Word (.docx)',
-  pptx: 'PowerPoint (.pptx)'
+  pptx: 'PowerPoint (.pptx)',
+  spreadsheet: '电子表格',
+  html: 'HTML 网页'
 }
 
 const engineLabels: Record<RenderEngine, string> = {
@@ -54,9 +57,10 @@ const engineLabels: Record<RenderEngine, string> = {
   builtin: '内置纯前端渲染'
 }
 
-export function formatPageLabel(docKind: DocKind, page: number): string {
-  if (docKind === 'pptx') return `Slide ${page}`
-  if (docKind === 'markdown' || docKind === 'image') return ''
+export function formatPageLabel(docKind: DocKind, page: number, pageLabel?: string): string {
+  if (docKind === 'pptx') return pageLabel?.trim() || `Slide ${page}`
+  if (docKind === 'spreadsheet') return pageLabel?.trim() ? `工作表「${pageLabel.trim()}」` : `工作表 ${page}`
+  if (docKind === 'markdown' || docKind === 'image' || docKind === 'svg' || docKind === 'html') return ''
   return `第 ${page} 页`
 }
 
@@ -71,7 +75,7 @@ function formatSourceRange(range?: SourceRange): string {
 function formatItemHeading(item: Item, index: number, input: DocumentPromptInput): string {
   const n = index + 1
   const page = item.page ?? 1
-  const pageLabel = formatPageLabel(input.docKind, page)
+  const pageLabel = formatPageLabel(input.docKind, page, input.pages[page - 1]?.label)
   const srcLabel = formatSourceRange(item.sourceRange)
   const orphanTag = item.orphaned ? ' · 原文/版面已变动' : ''
 
@@ -88,7 +92,8 @@ function formatItemHeading(item: Item, index: number, input: DocumentPromptInput
   const coords = coordinates(item, pageSize)
   const loc = [pageLabel, srcLabel].filter(Boolean).join(' · ')
   const hasPng = input.annotatedPages.some(p => p.page === page)
-  const pngHint = hasPng && input.docKind !== 'image' && input.docKind !== 'markdown' ? ` · 标注图：${pageLabel || '第 ' + page + ' 页'} PNG` : ''
+  const singlePageKind = input.docKind === 'image' || input.docKind === 'markdown' || input.docKind === 'svg' || input.docKind === 'html'
+  const pngHint = hasPng && !singlePageKind ? ` · 标注图：${pageLabel || '第 ' + page + ' 页'} PNG` : ''
   return `${n}. [#${n} ${kindLabel}${loc ? ' · ' + loc : ''}${orphanTag}] ${coords}${pngHint}`
 }
 
@@ -113,14 +118,16 @@ export function formatDocumentPrompt(input: DocumentPromptInput): string {
   if (input.filePath) meta.push('- 原文件路径：' + input.filePath)
   else if (input.fileName) meta.push('- 文件名：' + input.fileName)
 
-  const engineNote = (input.docKind === 'docx' || input.docKind === 'pptx') && input.renderEngine
+  const engineNote = (input.docKind === 'docx' || input.docKind === 'pptx' || input.docKind === 'spreadsheet') && input.renderEngine
     ? ` · 渲染引擎：${engineLabels[input.renderEngine]}`
     : ''
-  const countNote = input.docKind === 'image' && input.pages[0]
+  const countNote = (input.docKind === 'image' || input.docKind === 'svg') && input.pages[0]
     ? `${input.pages[0].width} × ${input.pages[0].height} px`
-    : input.docKind === 'markdown'
+    : input.docKind === 'markdown' || input.docKind === 'html'
       ? ''
-      : `共 ${input.pageCount} 页`
+      : input.docKind === 'spreadsheet'
+        ? `共 ${input.pageCount} 个工作表`
+        : `共 ${input.pageCount} 页`
   const detailParts = [countNote, engineNote.replace(/^ · /, '')].filter(Boolean).join(' · ')
   meta.push(`- 文档类型：${docLabels[input.docKind]}${detailParts ? `（${detailParts}）` : ''}`)
 
@@ -141,6 +148,9 @@ export function formatDocumentPrompt(input: DocumentPromptInput): string {
   input.items.forEach((item, i) => {
     lines.push(formatItemHeading(item, i, input))
     const indent = ' '.repeat(String(i + 1).length + 2)
+    if (item.semanticTarget?.trim()) {
+      lines.push(`${indent}- 目标定位：\`${item.semanticTarget.trim().replace(/\n+/g, ' ')}\``)
+    }
     if (item.kind === 'text') {
       const ctx = [item.prefix ? '…' + item.prefix.slice(-16) : '', item.quote, item.suffix ? item.suffix.slice(0, 16) + '…' : '']
         .filter(Boolean).join('')
